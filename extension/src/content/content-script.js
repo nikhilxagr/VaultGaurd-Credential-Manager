@@ -3,7 +3,6 @@
     return;
   }
 
-  const STYLE_ID = "passmongo-style";
   const PORTAL_ID = "passmongo-suggestion-root";
 
   const MULTI_LABEL_TLDS = new Set([
@@ -15,27 +14,18 @@
     "com.mx",
     "com.tr",
     "com.sg",
-    "com.cn"
+    "com.cn",
   ]);
 
   const state = {
     activeForm: null,
+    activeAnchor: null,
     usernameInput: null,
     passwordInput: null,
     suggestions: [],
-    popupNode: null
-  };
-
-  const injectStyles = () => {
-    if (document.getElementById(STYLE_ID)) {
-      return;
-    }
-
-    const link = document.createElement("link");
-    link.id = STYLE_ID;
-    link.rel = "stylesheet";
-    link.href = chrome.runtime.getURL("src/content/content-style.css");
-    document.head.appendChild(link);
+    portalHost: null,
+    shadowRoot: null,
+    popupNode: null,
   };
 
   const normalizeDomain = (value) => {
@@ -46,9 +36,10 @@
     let host = "";
 
     try {
-      const url = value.startsWith("http://") || value.startsWith("https://")
-        ? new URL(value)
-        : new URL(`https://${value}`);
+      const url =
+        value.startsWith("http://") || value.startsWith("https://")
+          ? new URL(value)
+          : new URL(`https://${value}`);
       host = url.hostname.toLowerCase();
     } catch {
       host = value
@@ -93,12 +84,30 @@
     });
   };
 
-  const getPasswordInput = (form) => {
-    if (!form) {
-      return null;
+  const setNativeInputValue = (input, value) => {
+    const prototype = Object.getPrototypeOf(input);
+    const descriptor =
+      Object.getOwnPropertyDescriptor(prototype, "value") ||
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+
+    if (descriptor && typeof descriptor.set === "function") {
+      descriptor.set.call(input, value);
+    } else {
+      input.value = value;
     }
 
-    return form.querySelector('input[type="password"]');
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+
+  const getPasswordInputs = (form) => {
+    if (!form) {
+      return [];
+    }
+
+    return Array.from(form.querySelectorAll('input[type="password"]')).filter(
+      (input) => !input.disabled,
+    );
   };
 
   const getUsernameInput = (form) => {
@@ -106,20 +115,32 @@
       return null;
     }
 
-    const candidates = form.querySelectorAll('input[type="email"], input[type="text"], input:not([type])');
+    const candidates = Array.from(
+      form.querySelectorAll(
+        'input[type="email"], input[type="text"], input:not([type])',
+      ),
+    ).filter(
+      (input) => !input.disabled && !input.readOnly && input.type !== "search",
+    );
 
-    return Array.from(candidates).find((input) => {
-      const fieldName = `${input.name || ""} ${input.id || ""}`.toLowerCase();
-      if (!fieldName) {
-        return false;
-      }
+    return (
+      candidates.find((input) => {
+        const auto = (input.autocomplete || "").toLowerCase();
+        if (auto === "username" || auto === "email") {
+          return true;
+        }
 
-      return (
-        fieldName.includes("user") ||
-        fieldName.includes("email") ||
-        fieldName.includes("login")
-      );
-    }) || candidates[0] || null;
+        const fieldHint = `${input.name || ""} ${input.id || ""} ${input.placeholder || ""}`.toLowerCase();
+        return (
+          fieldHint.includes("user") ||
+          fieldHint.includes("email") ||
+          fieldHint.includes("login") ||
+          fieldHint.includes("account")
+        );
+      }) ||
+      candidates[0] ||
+      null
+    );
   };
 
   const removeSuggestionPopup = () => {
@@ -127,25 +148,47 @@
       state.popupNode.remove();
       state.popupNode = null;
     }
+    state.activeAnchor = null;
   };
 
-  const ensurePortal = () => {
-    let portal = document.getElementById(PORTAL_ID);
-
-    if (!portal) {
-      portal = document.createElement("div");
-      portal.id = PORTAL_ID;
-      document.body.appendChild(portal);
+  const ensureShadowPortal = () => {
+    if (state.portalHost && state.shadowRoot && document.body?.contains(state.portalHost)) {
+      return state.shadowRoot;
     }
 
-    return portal;
+    let host = document.getElementById(PORTAL_ID);
+    if (!host) {
+      host = document.createElement("div");
+      host.id = PORTAL_ID;
+      document.body.appendChild(host);
+    }
+
+    const shadow = host.shadowRoot || host.attachShadow({ mode: "open" });
+
+    if (!shadow.querySelector('link[data-passmongo-style="true"]')) {
+      const link = document.createElement("link");
+      link.rel = "stylesheet";
+      link.dataset.passmongoStyle = "true";
+      link.href = chrome.runtime.getURL("src/content/content-style.css");
+      shadow.appendChild(link);
+    }
+
+    state.portalHost = host;
+    state.shadowRoot = shadow;
+    return shadow;
   };
 
   const placePopupNear = (target, popup) => {
+    if (!target || !popup) {
+      return;
+    }
+
     const rect = target.getBoundingClientRect();
+    const maxLeft = Math.max(8, window.innerWidth - 368);
+    const clampedLeft = Math.min(Math.max(8, rect.left), maxLeft);
 
     popup.style.top = `${window.scrollY + rect.bottom + 6}px`;
-    popup.style.left = `${window.scrollX + rect.left}px`;
+    popup.style.left = `${window.scrollX + clampedLeft}px`;
   };
 
   const fillCredential = async (credential) => {
@@ -155,17 +198,14 @@
 
     const secret = await sendMessage({
       type: "credentials.secret",
-      id: credential.id
+      id: credential.id,
     });
 
-    state.usernameInput.value = credential.username;
-    state.passwordInput.value = secret.password;
-
-    state.usernameInput.dispatchEvent(new Event("input", { bubbles: true }));
-    state.passwordInput.dispatchEvent(new Event("input", { bubbles: true }));
+    setNativeInputValue(state.usernameInput, credential.username);
+    setNativeInputValue(state.passwordInput, secret.password);
 
     sendMessage({ type: "credentials.touch", id: credential.id }).catch(() => {
-      // Not critical for autofill success.
+      // Metadata update is non-critical for autofill.
     });
 
     removeSuggestionPopup();
@@ -174,18 +214,18 @@
   const renderSuggestions = (target) => {
     removeSuggestionPopup();
 
-    const portal = ensurePortal();
+    const shadow = ensureShadowPortal();
     const popup = document.createElement("div");
     popup.className = "passmongo-suggestions";
 
     const title = document.createElement("h4");
-    title.textContent = "PassMongo Suggestions";
+    title.textContent = "Vault suggestions";
     popup.appendChild(title);
 
     if (!state.suggestions.length) {
       const empty = document.createElement("p");
       empty.className = "passmongo-empty";
-      empty.textContent = "No matching credentials for this site.";
+      empty.textContent = "No matching credentials for this site";
       popup.appendChild(empty);
     } else {
       state.suggestions.forEach((item) => {
@@ -197,7 +237,7 @@
         strong.textContent = item.username;
 
         const info = document.createElement("span");
-        info.textContent = `${item.site} • ${item.category || "General"}`;
+        info.textContent = `${item.site} · ${item.category || "General"}`;
 
         button.appendChild(strong);
         button.appendChild(info);
@@ -212,8 +252,9 @@
       });
     }
 
+    state.activeAnchor = target;
     placePopupNear(target, popup);
-    portal.appendChild(popup);
+    shadow.appendChild(popup);
     state.popupNode = popup;
   };
 
@@ -225,7 +266,7 @@
 
     const data = await sendMessage({
       type: "credentials.byDomain",
-      domain: normalized.host
+      domain: normalized.host,
     });
 
     state.suggestions = Array.isArray(data.items) ? data.items : [];
@@ -234,9 +275,9 @@
 
   const setFormContext = (input) => {
     const form = input.closest("form");
-    const passwordInput = getPasswordInput(form);
+    const passwordInputs = getPasswordInputs(form);
 
-    if (!form || !passwordInput) {
+    if (!form || passwordInputs.length === 0) {
       return false;
     }
 
@@ -244,9 +285,37 @@
 
     state.activeForm = form;
     state.usernameInput = usernameInput;
-    state.passwordInput = passwordInput;
+    state.passwordInput = passwordInputs[0];
 
     return true;
+  };
+
+  const isAlreadySavedForSite = async (username) => {
+    const targetUsername = username.trim().toLowerCase();
+    if (!targetUsername) {
+      return false;
+    }
+
+    let items = state.suggestions;
+    if (!items.length) {
+      try {
+        const normalized = normalizeDomain(window.location.hostname);
+        if (normalized) {
+          const data = await sendMessage({
+            type: "credentials.byDomain",
+            domain: normalized.host,
+          });
+          items = Array.isArray(data.items) ? data.items : [];
+        }
+      } catch {
+        // Locked or unauthenticated extension should skip intrusive save prompts.
+        return true;
+      }
+    }
+
+    return items.some(
+      (item) => (item.username || "").trim().toLowerCase() === targetUsername,
+    );
   };
 
   const attachSavePrompt = (form) => {
@@ -257,15 +326,27 @@
     form.dataset.passmongoBound = "true";
 
     form.addEventListener("submit", () => {
+      if (getPasswordInputs(form).length > 1) {
+        // Skip registration / password-change forms with multiple password fields.
+        return;
+      }
+
       const username = state.usernameInput?.value?.trim() || "";
       const password = state.passwordInput?.value?.trim() || "";
 
-      if (!username || !password) {
+      if (username.length < 3 || password.length < 6) {
         return;
       }
 
       window.setTimeout(async () => {
-        const shouldSave = window.confirm("Save this login to PassMongo vault?");
+        const exists = await isAlreadySavedForSite(username);
+        if (exists) {
+          return;
+        }
+
+        const shouldSave = window.confirm(
+          "Save this login to VaultGuard?",
+        );
         if (!shouldSave) {
           return;
         }
@@ -280,57 +361,77 @@
               notes: "Saved from browser extension",
               category: "Web",
               tags: ["autofill"],
-              favorite: false
-            }
+              favorite: false,
+            },
           });
         } catch {
-          // The background script handles lock/auth errors.
+          // Background script surfaces lock/auth state in extension popup.
         }
       }, 300);
     });
   };
 
-  document.addEventListener("focusin", (event) => {
-    const target = event.target;
+  document.addEventListener(
+    "focusin",
+    (event) => {
+      const target = event.target;
 
-    if (!(target instanceof HTMLInputElement)) {
-      return;
-    }
+      if (!(target instanceof HTMLInputElement)) {
+        return;
+      }
 
-    const supportedType = ["password", "email", "text", ""].includes(target.type);
-    if (!supportedType) {
-      return;
-    }
+      const supportedType = ["password", "email", "text", ""].includes(
+        target.type,
+      );
+      if (!supportedType) {
+        return;
+      }
 
-    const hasContext = setFormContext(target);
-    if (!hasContext) {
-      return;
-    }
+      const hasContext = setFormContext(target);
+      if (!hasContext) {
+        return;
+      }
 
-    attachSavePrompt(state.activeForm);
+      attachSavePrompt(state.activeForm);
 
-    if (target === state.usernameInput || target === state.passwordInput) {
-      loadSuggestions(target).catch(() => {
-        removeSuggestionPopup();
-      });
-    }
-  }, true);
+      if (target === state.usernameInput || target === state.passwordInput) {
+        loadSuggestions(target).catch(() => {
+          removeSuggestionPopup();
+        });
+      }
+    },
+    true,
+  );
 
   document.addEventListener("click", (event) => {
     if (!state.popupNode) {
       return;
     }
 
-    if (!state.popupNode.contains(event.target)) {
-      removeSuggestionPopup();
+    if (
+      state.portalHost &&
+      (event.target === state.portalHost ||
+        state.portalHost.contains(event.target))
+    ) {
+      return;
     }
+
+    if (
+      event.target === state.usernameInput ||
+      event.target === state.passwordInput
+    ) {
+      return;
+    }
+
+    removeSuggestionPopup();
   });
 
-  window.addEventListener("scroll", () => {
-    if (state.popupNode && state.passwordInput) {
-      placePopupNear(state.passwordInput, state.popupNode);
+  const repositionPopup = () => {
+    if (state.popupNode && state.activeAnchor) {
+      placePopupNear(state.activeAnchor, state.popupNode);
     }
-  }, { passive: true });
+  };
 
-  injectStyles();
+  window.addEventListener("scroll", repositionPopup, { passive: true });
+  window.addEventListener("resize", repositionPopup, { passive: true });
 })();

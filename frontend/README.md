@@ -1,15 +1,15 @@
 # Frontend
 
-React + Vite frontend for the password manager.
+React + Vite dashboard for the VaultGuard encrypted password vault.
 
 ## Features
 
-- Vault setup and unlock screens
-- Dashboard UI for credential management
-- Create, edit, delete, search, and filter credentials
-- Password generation and strength indicator
-- Reveal password on demand (via secure API endpoint)
-- One-time import from legacy browser `localStorage`
+- Account registration, login, and password reset flow
+- Vault setup and master password unlock screens
+- Dashboard UI for creating, editing, deleting, searching, and filtering credentials (categories, tags, notes, favorites)
+- Cryptographically random (`crypto.getRandomValues`) password generator and strength indicator
+- On-demand secret reveal with 30-second auto-hide and 30-minute client inactivity auto-lock
+- Per-user one-time import from legacy browser `localStorage`
 
 ## Live URL
 
@@ -27,4 +27,5 @@ VITE_API_BASE_URL=http://localhost:3000/api/v1
 
 - `npm run dev`: run local frontend
 - `npm run build`: production build
+- `npm run lint`: run ESLint
 - `npm run preview`: preview production build

@@ -14,17 +14,35 @@ const AUTO_LOCK_MINUTES = 30;
 
 const getStorageArea = () => chrome.storage.session || chrome.storage.local;
 
+const normalizeApiBase = (rawUrl) => {
+  const candidate = String(rawUrl || "").trim().replace(/\/+$/, "");
+  if (!candidate) {
+    return DEFAULT_API_BASE;
+  }
+
+  let parsed;
+  try {
+    parsed = new URL(candidate);
+  } catch {
+    throw new Error("Backend API URL must be a valid http or https URL.");
+  }
+
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error("Backend API URL must use http or https.");
+  }
+
+  return parsed.toString().replace(/\/+$/, "");
+};
+
 const getApiBase = async () => {
   const value = await chrome.storage.local.get(STORAGE_KEYS.apiBase);
   return value[STORAGE_KEYS.apiBase] || DEFAULT_API_BASE;
 };
 
-const setApiBase = async (baseUrl) => {
-  await chrome.storage.local.set({
-    [STORAGE_KEYS.apiBase]: baseUrl || DEFAULT_API_BASE,
+const renewAutoLockAlarm = async () => {
+  await chrome.alarms.create(AUTO_LOCK_ALARM, {
+    delayInMinutes: AUTO_LOCK_MINUTES,
   });
-
-  return baseUrl || DEFAULT_API_BASE;
 };
 
 const getVaultSession = async () => {
@@ -48,9 +66,7 @@ const setVaultSession = async ({ token, expiresAt }) => {
     [STORAGE_KEYS.vaultExpiresAt]: expiresAt || null,
   });
 
-  await chrome.alarms.create(AUTO_LOCK_ALARM, {
-    delayInMinutes: AUTO_LOCK_MINUTES,
-  });
+  await renewAutoLockAlarm();
 };
 
 const clearVaultSession = async () => {
@@ -87,6 +103,21 @@ const clearAccountSession = async () => {
   await clearVaultSession();
 };
 
+const setApiBase = async (rawUrl) => {
+  const previous = await getApiBase();
+  const next = normalizeApiBase(rawUrl);
+
+  await chrome.storage.local.set({
+    [STORAGE_KEYS.apiBase]: next,
+  });
+
+  if (previous !== next) {
+    await clearAccountSession();
+  }
+
+  return next;
+};
+
 const apiRequest = async (
   path,
   { method = "GET", accessToken, vaultToken, body } = {},
@@ -116,7 +147,9 @@ const apiRequest = async (
 
   if (!response.ok) {
     const message = payload.error || payload.message || "Request failed.";
-    throw new Error(message);
+    const error = new Error(message);
+    error.status = response.status;
+    throw error;
   }
 
   return payload;
@@ -143,6 +176,30 @@ const withActiveVaultSession = async () => {
   return { account, session };
 };
 
+const vaultApiRequest = async (path, options = {}) => {
+  const { account, session } = await withActiveVaultSession();
+
+  try {
+    const response = await apiRequest(path, {
+      ...options,
+      accessToken: account.token,
+      vaultToken: session.token,
+    });
+    await renewAutoLockAlarm();
+    return response;
+  } catch (error) {
+    if (error.status === 401) {
+      const msg = (error.message || "").toLowerCase();
+      if (msg.includes("vault")) {
+        await clearVaultSession();
+      } else {
+        await clearAccountSession();
+      }
+    }
+    throw error;
+  }
+};
+
 const getCredentialsForDomain = async (domainInput) => {
   const normalized = normalizeDomain(domainInput);
 
@@ -150,10 +207,8 @@ const getCredentialsForDomain = async (domainInput) => {
     return [];
   }
 
-  const { account, session } = await withActiveVaultSession();
-  const response = await apiRequest(
+  const response = await vaultApiRequest(
     `/credentials/domain/${encodeURIComponent(normalized.host)}`,
-    { accessToken: account.token, vaultToken: session.token },
   );
 
   return response.data || [];
@@ -161,14 +216,25 @@ const getCredentialsForDomain = async (domainInput) => {
 
 const unlockVault = async (masterPassword) => {
   const account = await withActiveAccount();
-  const response = await apiRequest("/auth/unlock", {
-    method: "POST",
-    accessToken: account.token,
-    body: { masterPassword },
-  });
 
-  await setVaultSession(response.data);
-  return response.data;
+  try {
+    const response = await apiRequest("/auth/unlock", {
+      method: "POST",
+      accessToken: account.token,
+      body: { masterPassword },
+    });
+
+    await setVaultSession(response.data);
+    return response.data;
+  } catch (error) {
+    if (
+      error.status === 401 &&
+      !(error.message || "").toLowerCase().includes("master password")
+    ) {
+      await clearAccountSession();
+    }
+    throw error;
+  }
 };
 
 const lockVault = async () => {
@@ -203,6 +269,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       case "vault.getStatus": {
         const account = await getAccountSession();
         const session = await getVaultSession();
+        const apiBase = await getApiBase();
 
         if (!account.token) {
           return {
@@ -210,21 +277,41 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             initialized: false,
             unlocked: false,
             tokenPresent: false,
-            apiBase: await getApiBase(),
+            apiBase,
             accountEmail: "",
           };
         }
 
-        const response = await apiRequest("/auth/status", {
-          accessToken: account.token,
-          vaultToken: session.token || undefined,
-        });
+        let response;
+        try {
+          response = await apiRequest("/auth/status", {
+            accessToken: account.token,
+            vaultToken: session.token || undefined,
+          });
+        } catch (error) {
+          if (error.status === 401) {
+            await clearAccountSession();
+            return {
+              authenticated: false,
+              initialized: false,
+              unlocked: false,
+              tokenPresent: false,
+              apiBase,
+              accountEmail: "",
+            };
+          }
+          throw error;
+        }
+
+        if (session.token && !response.data?.unlocked) {
+          await clearVaultSession();
+        }
 
         return {
           ...response.data,
           authenticated: true,
-          tokenPresent: Boolean(session.token),
-          apiBase: await getApiBase(),
+          tokenPresent: Boolean(session.token && response.data?.unlocked),
+          apiBase,
           accountEmail: account.email || "",
         };
       }
@@ -238,6 +325,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         });
 
         const { token, user } = response.data;
+        await clearVaultSession();
         await setAccountSession({ token, email: user.email });
         return { user };
       }
@@ -259,7 +347,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return { ok: true };
       }
       case "vault.setApiBase": {
-        const apiBase = await setApiBase(String(message.apiBase || "").trim());
+        const apiBase = await setApiBase(message.apiBase);
         return { apiBase };
       }
       case "vault.unlock": {
@@ -267,8 +355,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           throw new Error("Master password is required.");
         }
 
-        const data = await unlockVault(message.masterPassword);
-        return data;
+        return unlockVault(message.masterPassword);
       }
       case "vault.lock": {
         await lockVault();
@@ -281,32 +368,23 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return { items: data };
       }
       case "credentials.secret": {
-        const { account, session } = await withActiveVaultSession();
-        const response = await apiRequest(`/credentials/${message.id}/secret`, {
-          accessToken: account.token,
-          vaultToken: session.token,
-        });
-
+        const response = await vaultApiRequest(
+          `/credentials/${encodeURIComponent(message.id)}/secret`,
+        );
         return response.data;
       }
       case "credentials.touch": {
-        const { account, session } = await withActiveVaultSession();
-        await apiRequest(`/credentials/${message.id}/touch`, {
-          method: "POST",
-          accessToken: account.token,
-          vaultToken: session.token,
-        });
+        await vaultApiRequest(
+          `/credentials/${encodeURIComponent(message.id)}/touch`,
+          { method: "POST" },
+        );
         return { ok: true };
       }
       case "credentials.create": {
-        const { account, session } = await withActiveVaultSession();
-        const response = await apiRequest("/credentials", {
+        const response = await vaultApiRequest("/credentials", {
           method: "POST",
-          accessToken: account.token,
-          vaultToken: session.token,
           body: message.payload,
         });
-
         return response.data;
       }
       default:

@@ -42,7 +42,7 @@ const sendMessage = (payload) => {
 };
 
 const setAccountUi = (message) => {
-  els.statusText.textContent = message || "Login required in extension.";
+  els.statusText.textContent = message || "Sign in required";
   els.accountPanel.classList.remove("hidden");
   els.unlockPanel.classList.add("hidden");
   els.actionsPanel.classList.add("hidden");
@@ -50,7 +50,7 @@ const setAccountUi = (message) => {
 };
 
 const setLockedUi = (message) => {
-  els.statusText.textContent = message || "Vault is locked in extension.";
+  els.statusText.textContent = message || "Vault is locked";
   els.accountPanel.classList.add("hidden");
   els.unlockPanel.classList.remove("hidden");
   els.actionsPanel.classList.add("hidden");
@@ -58,7 +58,7 @@ const setLockedUi = (message) => {
 };
 
 const setUnlockedUi = (message) => {
-  els.statusText.textContent = message || "Vault unlocked in extension.";
+  els.statusText.textContent = message || "Vault unlocked";
   els.accountPanel.classList.add("hidden");
   els.unlockPanel.classList.add("hidden");
   els.actionsPanel.classList.remove("hidden");
@@ -86,7 +86,7 @@ const renderMatches = (items) => {
 
   if (!Array.isArray(items) || items.length === 0) {
     const li = document.createElement("li");
-    li.textContent = "No matching credentials for this domain.";
+    li.textContent = "No matching credentials for this domain";
     els.matchesList.appendChild(li);
     return;
   }
@@ -98,7 +98,8 @@ const renderMatches = (items) => {
     title.textContent = item.username;
 
     const meta = document.createElement("span");
-    meta.textContent = `${item.site} • ${item.category || "General"}`;
+    const favoriteTag = item.favorite ? " · Favorite" : "";
+    meta.textContent = `${item.site} · ${item.category || "General"}${favoriteTag}`;
 
     li.appendChild(title);
     li.appendChild(meta);
@@ -141,7 +142,7 @@ const initialize = async () => {
     }
 
     if (!status.initialized) {
-      setLockedUi("Vault not initialized in backend app yet.");
+      setLockedUi("Initialize vault in the web app first");
       return;
     }
 
@@ -153,7 +154,7 @@ const initialize = async () => {
 
     setLockedUi();
   } catch (error) {
-    setLockedUi(error.message || "Unable to reach backend API.");
+    setLockedUi(error.message || "Unable to reach backend API");
   }
 };
 
@@ -165,13 +166,18 @@ els.unlockForm.addEventListener("submit", async (event) => {
     return;
   }
 
+  const submitBtn = els.unlockForm.querySelector('button[type="submit"]');
+  if (submitBtn) submitBtn.disabled = true;
+
   try {
     await sendMessage({ type: "vault.unlock", masterPassword });
     els.masterPassword.value = "";
     setUnlockedUi();
     await refreshMatches();
   } catch (error) {
-    setLockedUi(error.message || "Unlock failed.");
+    setLockedUi(error.message || "Unlock failed");
+  } finally {
+    if (submitBtn) submitBtn.disabled = false;
   }
 });
 
@@ -185,12 +191,17 @@ els.accountForm.addEventListener("submit", async (event) => {
     return;
   }
 
+  const submitBtn = els.accountForm.querySelector('button[type="submit"]');
+  if (submitBtn) submitBtn.disabled = true;
+
   try {
     await sendMessage({ type: "account.login", email, password });
     els.accountPassword.value = "";
     await initialize();
   } catch (error) {
-    setAccountUi(error.message || "Login failed.");
+    setAccountUi(error.message || "Sign in failed");
+  } finally {
+    if (submitBtn) submitBtn.disabled = false;
   }
 });
 
@@ -198,7 +209,7 @@ els.lockVault.addEventListener("click", async () => {
   try {
     await sendMessage({ type: "vault.lock" });
   } finally {
-    setLockedUi("Vault locked in extension.");
+    setLockedUi("Vault locked");
   }
 });
 
@@ -207,28 +218,36 @@ els.logoutAccount.addEventListener("click", async () => {
     await sendMessage({ type: "account.logout" });
   } finally {
     els.accountEmail.textContent = "";
-    setAccountUi("Logged out.");
+    setAccountUi("Signed out");
   }
 });
 
 els.refreshMatches.addEventListener("click", async () => {
+  els.refreshMatches.disabled = true;
   try {
     await loadCurrentTabDomain();
     await refreshMatches();
+    setUnlockedUi();
   } catch (error) {
-    setUnlockedUi(error.message || "Failed to load domain matches.");
+    setUnlockedUi(error.message || "Failed to load domain matches");
+  } finally {
+    els.refreshMatches.disabled = false;
   }
 });
 
 els.saveApiBase.addEventListener("click", async () => {
   const apiBase = els.apiBase.value.trim();
+  els.saveApiBase.disabled = true;
 
   try {
     const result = await sendMessage({ type: "vault.setApiBase", apiBase });
     els.apiBase.value = result.apiBase;
-    els.statusText.textContent = "API base updated.";
+    await initialize();
+    els.statusText.textContent = `API base saved (${els.statusText.textContent})`;
   } catch (error) {
-    els.statusText.textContent = error.message || "Could not update API base.";
+    els.statusText.textContent = error.message || "Could not update API base";
+  } finally {
+    els.saveApiBase.disabled = false;
   }
 });
 

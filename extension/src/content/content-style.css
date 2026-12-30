@@ -1,35 +1,43 @@
+:host {
+  all: initial;
+}
+
 .passmongo-suggestions {
   position: absolute;
   z-index: 2147483647;
-  min-width: 260px;
+  min-width: 264px;
   max-width: 360px;
-  border: 1px solid #d7e0ff;
+  border: 1px solid rgba(31, 27, 22, 0.14);
   border-radius: 12px;
-  background: #ffffff;
-  box-shadow: 0 14px 30px rgba(13, 26, 62, 0.18);
+  background-color: #ffffff;
+  box-shadow: 0 8px 24px rgba(31, 27, 22, 0.12);
   padding: 8px;
-  font-family: Segoe UI, Tahoma, sans-serif;
+  font-family: "Segoe UI", Tahoma, sans-serif;
+  color: #1f1b16;
+  box-sizing: border-box;
 }
 
 .passmongo-suggestions h4 {
   margin: 0 0 8px;
-  padding: 0 4px;
+  padding: 4px 8px 0;
   font-size: 12px;
-  letter-spacing: 0.04em;
-  color: #304171;
-  text-transform: uppercase;
+  font-weight: 600;
+  color: #5e554a;
 }
 
 .passmongo-item {
   display: block;
   width: 100%;
-  border: 0;
-  border-radius: 10px;
-  background: #f5f8ff;
+  border: 1px solid rgba(31, 27, 22, 0.08);
+  border-radius: 8px;
+  background-color: #f7f4ee;
   text-align: left;
   cursor: pointer;
-  padding: 8px;
-  margin-bottom: 6px;
+  padding: 8px 12px;
+  margin-bottom: 4px;
+  font-family: inherit;
+  transition: background-color 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 140ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .passmongo-item:last-child {
@@ -38,22 +46,31 @@
 
 .passmongo-item strong {
   display: block;
-  color: #15244f;
+  color: #1f1b16;
   font-size: 13px;
+  font-weight: 600;
 }
 
 .passmongo-item span {
-  color: #4e5f91;
+  display: block;
+  margin-top: 2px;
+  color: #5e554a;
   font-size: 12px;
 }
 
 .passmongo-item:hover {
-  background: #e6edff;
+  background-color: #efe9df;
+  border-color: rgba(31, 79, 66, 0.35);
+}
+
+.passmongo-item:focus-visible {
+  outline: 2px solid rgba(31, 79, 66, 0.45);
+  outline-offset: 2px;
 }
 
 .passmongo-empty {
   margin: 0;
   font-size: 12px;
-  color: #4e5f91;
-  padding: 2px 4px;
+  color: #7b7266;
+  padding: 4px 8px;
 }

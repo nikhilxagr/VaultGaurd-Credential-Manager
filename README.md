@@ -4,7 +4,7 @@
 		alt="VaultGuard Credential Manager"
 	/>
 	<p>
-		Secure credential vault with a React + Vite dashboard, Express + MongoDB API, and a Chrome MV3 autofill companion.
+		Multi-user credential vault with a React + Vite dashboard, Express + MongoDB API, and a Chrome MV3 autofill companion.
 	</p>
 	<p>
 		<img src="https://img.shields.io/badge/React-19-61dafb?style=flat-square" alt="React 19" />
@@ -20,7 +20,7 @@
 
 ## Overview
 
-VaultGuard Credential Manager is a single-user password vault with encrypted storage, session-based unlock, and an optional browser extension for domain-aware autofill. The Chrome companion is currently named PassMongo Autofill and uses the backend domain lookup endpoints.
+VaultGuard Credential Manager is a multi-user password vault with account authentication (email/password + email password reset), per-user encrypted credential storage, session-based vault unlock, and an optional Chrome MV3 autofill companion (`PassMongo Autofill`) powered by domain lookup endpoints.
 
 ## Live URLs
 
@@ -30,13 +30,14 @@ VaultGuard Credential Manager is a single-user password vault with encrypted sto
 
 ## Features
 
-- Master password setup with unlock and lock flow
-- Session TTL and inactivity timeout
-- AES-256-GCM encryption for secrets at rest
-- Credential CRUD with search, categories, favorites, and notes
-- Domain lookup endpoint for extension autofill
-- Legacy import from previous `localStorage` passwords
-- Responsive, dashboard-style UI
+- Multi-user account signup, login, logout revocation, and email-based password reset
+- Per-user master password setup with unlock and lock flow
+- Sliding session TTL (`SESSION_TTL_MINUTES`) and client inactivity auto-lock
+- Argon2id key derivation with HKDF-SHA-256 auth/KEK separation and AES-256-GCM encryption for passwords at rest
+- Credential CRUD with search, categories, tags, notes, favorites, and auto-hiding secret reveal
+- CSPRNG (`crypto.getRandomValues`) strong password generator and strength meter
+- Domain lookup endpoint and Shadow DOM inline autofill in the Chrome MV3 extension
+- Per-user one-time import from legacy `localStorage` passwords
 
 ## Tech Stack
 
@@ -52,29 +53,31 @@ VaultGuard Credential Manager is a single-user password vault with encrypted sto
 
 - Node.js + Express 4
 - MongoDB Node Driver 7
-- Argon2 for key derivation and hashing
-- JWT-based session tokens
-- Security middleware: Helmet, CORS, Express Rate Limit
-- Nodemailer for email delivery
+- Argon2 (`argon2id`) + Node `crypto` (`hkdfSync` + AES-256-GCM)
+- JWT-based account auth with `tokenVersion` revocation
+- Security middleware: Helmet, CORS, Express Rate Limit (global + stricter auth/unlock limiters)
+- Nodemailer for password reset emails
 - Morgan request logging
-- tldts for domain parsing
+- `tldts` for domain parsing
 
 ### Browser Extension
 
-- Chrome Extension Manifest v3
-- Service worker background + content scripts
-- Popup UI for unlock and suggestions
+- Chrome Extension Manifest v3 (`extension/`)
+- Module service worker background + Shadow DOM content script
+- Popup UI for account sign-in, vault unlock/lock, API base settings, and site matches
 
-### Security Primitives
+### Security Model & Primitives
 
-- AES-256-GCM encryption at rest
-- Argon2 parameters configurable via env
-- Blind index for domain matching
+- Account passwords hashed with Argon2id; JWTs carry `tokenVersion` and are revoked on logout and password reset
+- Vault master password derives a root secret via Argon2id, then splits independent auth-verifier and key-wrapping keys via HKDF-SHA-256 (`vault_meta`)
+- Randomly generated 32-byte `vaultKey` wraps/unwraps credential passwords using AES-256-GCM
+- HMAC-SHA-256 blind indexes (`hostIndex`, `registrableDomainIndex`) for domain lookups
+- **Note**: Vault decryption happens server-side while a vault session is unlocked in memory (not client-side zero-knowledge E2EE)
 
 ## Project Structure
 
 ```
-backend/    Express API + vault services
+backend/    Express API + account, vault, and credential services
 frontend/   React dashboard
 extension/  Chrome MV3 autofill companion
 ```
@@ -111,17 +114,18 @@ Defaults:
 3. Click Load unpacked
 4. Select the `extension` folder
 
-The popup can unlock the vault and fetch domain matches for the active tab.
+Sign in with your account in the popup (after creating the account and initializing the vault in the web app), then unlock the vault to autofill matching logins.
 
 ## Environment Variables
 
-Backend `.env` is required. The most important keys for local dev are:
+Backend `.env` is required (see `backend/.env.example`):
 
-- `MONGO_URI`, `DB_NAME`, `PORT`
-- `CLIENT_ORIGIN`, `APP_BASE_URL`
-- `JWT_SECRET`, `JWT_ISSUER`, `JWT_EXPIRES_IN`
-- `BLIND_INDEX_KEY`
-- `ALLOW_CHROME_EXTENSION_ORIGINS` and optional `EXTENSION_ORIGINS`
+- **Database & Server**: `MONGO_URI`, `DB_NAME`, `PORT`, `CLIENT_ORIGIN`, `APP_BASE_URL`
+- **JWT & Reset**: `JWT_SECRET`, `JWT_ISSUER`, `JWT_EXPIRES_IN`, `PASSWORD_RESET_TOKEN_TTL_MINUTES`
+- **SMTP (password reset)**: `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`
+- **Crypto & Sessions**: `BLIND_INDEX_KEY`, `ARGON2_TIME_COST`, `ARGON2_MEMORY_COST_KIB`, `ARGON2_PARALLELISM`, `SESSION_TTL_MINUTES`
+- **Rate Limits**: `RATE_LIMIT_WINDOW_MS`, `RATE_LIMIT_MAX_REQUESTS`, `AUTH_RATE_LIMIT_WINDOW_MS`, `AUTH_RATE_LIMIT_MAX_REQUESTS`
+- **Extension CORS**: `ALLOW_CHROME_EXTENSION_ORIGINS` and optional `EXTENSION_ORIGINS`
 
 Frontend `.env`:
 
@@ -129,9 +133,9 @@ Frontend `.env`:
 
 ## Notes
 
-- Keep `ALLOW_CHROME_EXTENSION_ORIGINS=true` in backend env for local extension calls.
-- Initialize the vault in the web app before using the extension.
-- The dashboard surfaces a one-time import if old `localStorage` passwords are present.
+- Keep `ALLOW_CHROME_EXTENSION_ORIGINS=true` (or populate `EXTENSION_ORIGINS`) in backend env for Chrome extension requests.
+- Initialize your account and vault master password in the web app before unlocking from the extension.
+- Vault sessions are held in backend process memory; server restarts or free-tier spin-downs require unlocking again.
 
 ## Deployment
 

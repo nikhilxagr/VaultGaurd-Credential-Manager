@@ -1,14 +1,15 @@
 # PassMongo Browser Extension (MVP)
 
-This folder contains a Manifest v3 extension scaffold for browser autofill.
+Manifest v3 autofill companion for the VaultGuard backend API.
 
 ## Current capabilities
 
-- Unlock or lock the backend vault session from popup
-- Query credentials by active tab domain
-- Show inline suggestions on login fields
-- Fill username and password using vault secret retrieval endpoint
-- Prompt to save submitted credentials back to vault
+- Account sign-in/sign-out and backend API URL configuration from the popup
+- Unlock or lock the backend vault session from the popup (with sliding 30-minute auto-lock alarm)
+- Query matching credentials by active tab domain
+- Render Shadow DOM-isolated inline suggestions on login fields
+- Autofill username and password cleanly on standard and React/SPA forms via secret retrieval endpoint
+- Prompt to save new submitted logins when not already stored for the site
 
 ## Live Backend
 
@@ -24,11 +25,10 @@ This folder contains a Manifest v3 extension scaffold for browser autofill.
 
 ## Backend requirements
 
-- Run backend on `http://localhost:3000` by default
-- Keep `ALLOW_CHROME_EXTENSION_ORIGINS=true` in backend env for local development
-- Ensure vault is initialized in web app before extension unlock
+- Run backend on `http://localhost:3000` (or set your deployed `/api/v1` base URL in the popup)
+- Keep `ALLOW_CHROME_EXTENSION_ORIGINS=true` (or configure `EXTENSION_ORIGINS`) in backend env
+- Create your account and initialize the vault in the web app before signing in from the extension
 
 ## Notes
 
-- This is an implementation baseline focused on architecture and flow.
-- Next iteration should replace server-side unlock with client-side key derivation for strict zero-knowledge behavior.
+- Vault unlock/decryption is performed by the backend session; a future iteration could move KDF and AES-GCM decryption client-side for zero-knowledge E2EE.
