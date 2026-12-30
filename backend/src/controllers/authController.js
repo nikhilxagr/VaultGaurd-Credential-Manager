@@ -65,7 +65,7 @@ const vaultStatusController = async (req, res) => {
   });
 };
 
-const vaultKdfParamsController = async (_req, res) => {
+const vaultKdfParamsController = async (req, res) => {
   const data = await getVaultKdfParams(req.user.id);
 
   return res.status(200).json({

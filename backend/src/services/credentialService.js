@@ -123,7 +123,7 @@ const buildQuery = ({ search, favorite, tag, category }) => {
   }
 
   if (typeof search === "string" && search.trim().length > 0) {
-    const searchRegex = new RegExp(search.trim(), "i");
+    const searchRegex = new RegExp(escapeRegExp(search.trim()), "i");
     query.$or = [
       { site: searchRegex },
       { username: searchRegex },
@@ -188,9 +188,26 @@ const createCredential = async (userId, payload, vaultKey) => {
   return toPublicCredential({ ...doc, _id: result.insertedId });
 };
 
-const updateCredential = async (userId, id, payload, vaultKey) => {
+const updateCredentialDoc = async (userId, id, updates) => {
   const objectId = asObjectId(id);
   const userObjectId = toUserObjectId(userId);
+
+  const updated = await getCollection().findOneAndUpdate(
+    { _id: objectId, userId: userObjectId },
+    { $set: updates },
+    { returnDocument: "after" },
+  );
+
+  if (!updated) {
+    throw new HttpError(404, "Credential not found.");
+  }
+
+  return toPublicCredential(updated);
+};
+
+const updateCredential = async (userId, id, payload, vaultKey) => {
+  asObjectId(id);
+  toUserObjectId(userId);
   const updates = { updatedAt: new Date() };
 
   if (payload.site !== undefined) updates.site = payload.site;
@@ -217,17 +234,7 @@ const updateCredential = async (userId, id, payload, vaultKey) => {
     throw new HttpError(400, "No updatable fields provided.");
   }
 
-  const result = await getCollection().findOneAndUpdate(
-    { _id: objectId, userId: userObjectId },
-    { $set: updates },
-    { returnDocument: "after" },
-  );
-
-  if (!result.value) {
-    throw new HttpError(404, "Credential not found.");
-  }
-
-  return toPublicCredential(result.value);
+  return updateCredentialDoc(userId, id, updates);
 };
 
 const deleteCredential = async (userId, id) => {
@@ -265,25 +272,11 @@ const getCredentialSecret = async (userId, id, vaultKey) => {
 };
 
 const touchCredential = async (userId, id) => {
-  const objectId = asObjectId(id);
-  const userObjectId = toUserObjectId(userId);
-
-  const result = await getCollection().findOneAndUpdate(
-    { _id: objectId, userId: userObjectId },
-    {
-      $set: {
-        lastUsedAt: new Date(),
-        updatedAt: new Date(),
-      },
-    },
-    { returnDocument: "after" },
-  );
-
-  if (!result.value) {
-    throw new HttpError(404, "Credential not found.");
-  }
-
-  return toPublicCredential(result.value);
+  const now = new Date();
+  return updateCredentialDoc(userId, id, {
+    lastUsedAt: now,
+    updatedAt: now,
+  });
 };
 
 const listCredentialsByDomain = async (userId, domain) => {
