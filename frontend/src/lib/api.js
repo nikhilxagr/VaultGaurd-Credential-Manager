@@ -15,6 +15,13 @@ const buildUrl = (path, query) => {
   return url.toString();
 };
 
+const buildHealthUrl = () => {
+  const url = new URL(API_BASE);
+  url.pathname = `${url.pathname.replace(/\/api\/v1\/?$/, "")}/api/health`;
+  url.search = "";
+  return url.toString();
+};
+
 const request = async (
   path,
   { method = "GET", accessToken, vaultToken, body, query } = {},
@@ -51,7 +58,14 @@ const request = async (
 };
 
 export const api = {
-  health: () => request("/health"),
+  health: async () => {
+    const response = await fetch(buildHealthUrl());
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(payload.error || payload.message || "Health check failed.");
+    }
+    return payload;
+  },
   account: {
     signup: ({ email, password, confirmPassword }) =>
       request("/account/signup", {

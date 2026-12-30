@@ -8,23 +8,23 @@ const Navbar = () => {
               VG
             </div>
             <div>
-              <p className="brand-kicker">Secure Password Vault</p>
-              <h1>VoultGaurd Password Manager</h1>
+              <p className="brand-kicker">Encrypted credential vault</p>
+              <h1>VaultGuard</h1>
             </div>
           </div>
           <p className="topbar-note">
-            A simple and secure home for your daily passwords.
+            Encrypted storage and quick access for your account logins
           </p>
         </div>
 
         <a
           className="topbar-link"
-          href="https://github.com/nikhilxagr/React-Password-Manager"
+          href="https://github.com/nikhilxagr/VaultGaurd-Credential-Manager"
           target="_blank"
           rel="noreferrer"
         >
-          <img src="/icons/github.svg" alt="GitHub" />
-          Repository
+          <img src="/icons/github.svg" alt="" aria-hidden="true" />
+          GitHub
         </a>
       </div>
     </header>

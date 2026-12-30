@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ToastContainer, toast } from "react-toastify";
 import "react-toastify/dist/ReactToastify.css";
 import { api } from "../lib/api";
@@ -8,6 +8,8 @@ const TOKEN_KEY = "vault_session_token";
 const ACCOUNT_TOKEN_KEY = "account_access_token";
 const ACCOUNT_EMAIL_KEY = "account_email";
 const LEGACY_IMPORT_KEY = "legacy_import_done_v1";
+const SECRET_REVEAL_TTL_MS = 30_000;
+const IDLE_LOCK_MS = 30 * 60 * 1000;
 
 const initialFormState = {
   site: "",
@@ -18,6 +20,26 @@ const initialFormState = {
   category: "General",
   favorite: false,
 };
+
+const formatApiError = (error, fallback) => {
+  if (Array.isArray(error?.details) && error.details.length > 0) {
+    return error.details.join(" ");
+  }
+
+  return error?.message || fallback;
+};
+
+const isSafeHttpUrl = (value) => {
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+};
+
+const getLegacyImportKey = (email) =>
+  email ? `${LEGACY_IMPORT_KEY}:${email.toLowerCase()}` : LEGACY_IMPORT_KEY;
 
 const normalizeLegacyEntry = (entry) => {
   const site = typeof entry.site === "string" ? entry.site.trim() : "";
@@ -75,10 +97,38 @@ const Manager = () => {
   const [form, setForm] = useState(initialFormState);
   const [showFormPassword, setShowFormPassword] = useState(false);
   const [revealedSecrets, setRevealedSecrets] = useState({});
+  const [legacyDismissed, setLegacyDismissed] = useState(false);
 
   const [search, setSearch] = useState("");
   const [favoriteOnly, setFavoriteOnly] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState("All");
+
+  const secretTimersRef = useRef(new Map());
+  const lastActivityRef = useRef(0);
+
+  const clearSecretTimers = useCallback(() => {
+    for (const timerId of secretTimersRef.current.values()) {
+      clearTimeout(timerId);
+    }
+    secretTimersRef.current.clear();
+  }, []);
+
+  const hideSecret = useCallback((id) => {
+    const existingTimer = secretTimersRef.current.get(id);
+    if (existingTimer) {
+      clearTimeout(existingTimer);
+      secretTimersRef.current.delete(id);
+    }
+
+    setRevealedSecrets((current) => {
+      if (!(id in current)) {
+        return current;
+      }
+      const next = { ...current };
+      delete next[id];
+      return next;
+    });
+  }, []);
 
   const strength = useMemo(
     () => estimateStrength(form.password),
@@ -105,13 +155,47 @@ const Manager = () => {
     return { total, favorites, categories };
   }, [credentials]);
 
+  const filteredCredentials = useMemo(() => {
+    const query = search.trim().toLowerCase();
+
+    return credentials.filter((item) => {
+      if (favoriteOnly && !item.favorite) {
+        return false;
+      }
+
+      const itemCategory = item.category || "General";
+      if (categoryFilter !== "All" && itemCategory !== categoryFilter) {
+        return false;
+      }
+
+      if (!query) {
+        return true;
+      }
+
+      const tagMatch = Array.isArray(item.tags)
+        ? item.tags.some((tag) => tag.toLowerCase().includes(query))
+        : false;
+
+      return (
+        item.site.toLowerCase().includes(query) ||
+        item.username.toLowerCase().includes(query) ||
+        (item.notes || "").toLowerCase().includes(query) ||
+        itemCategory.toLowerCase().includes(query) ||
+        tagMatch
+      );
+    });
+  }, [credentials, search, categoryFilter, favoriteOnly]);
+
   const legacyImportNeeded = useMemo(() => {
-    if (!isUnlocked) {
+    if (!isUnlocked || legacyDismissed) {
       return false;
     }
 
-    const alreadyImported = localStorage.getItem(LEGACY_IMPORT_KEY) === "true";
-    if (alreadyImported) {
+    const scopedKey = getLegacyImportKey(accountEmail);
+    if (
+      localStorage.getItem(scopedKey) === "true" ||
+      localStorage.getItem(LEGACY_IMPORT_KEY) === "true"
+    ) {
       return false;
     }
 
@@ -126,15 +210,16 @@ const Manager = () => {
     } catch {
       return false;
     }
-  }, [isUnlocked]);
+  }, [isUnlocked, legacyDismissed, accountEmail]);
 
   const clearSession = useCallback(() => {
+    clearSecretTimers();
     localStorage.removeItem(TOKEN_KEY);
     setToken("");
     setIsUnlocked(false);
     setCredentials([]);
     setRevealedSecrets({});
-  }, []);
+  }, [clearSecretTimers]);
 
   const clearAccount = useCallback(() => {
     localStorage.removeItem(ACCOUNT_TOKEN_KEY);
@@ -143,6 +228,7 @@ const Manager = () => {
     setAccountEmail("");
     setIsAuthenticated(false);
     setIsInitialized(false);
+    setLegacyDismissed(false);
     setAuthMode("login");
     setAuthForm({ email: "", password: "", confirmPassword: "" });
     setResetForm({
@@ -162,28 +248,32 @@ const Manager = () => {
 
       setIsLoadingCredentials(true);
       try {
-        const query = {
-          search,
-          favorite: favoriteOnly ? true : undefined,
-          category: categoryFilter === "All" ? undefined : categoryFilter,
-        };
-        const response = await api.credentials.list(
-          accessToken,
-          vaultToken,
-          query,
-        );
+        const response = await api.credentials.list(accessToken, vaultToken);
         setCredentials(response.data || []);
       } catch (error) {
         if (error.status === 401) {
           clearSession();
         }
-        toast.error(error.message || "Failed to load credentials.");
+        toast.error(formatApiError(error, "Failed to load credentials"));
       } finally {
         setIsLoadingCredentials(false);
       }
     },
-    [categoryFilter, favoriteOnly, search, clearSession],
+    [clearSession],
   );
+
+  const handleLock = useCallback(async () => {
+    try {
+      if (token && accountToken) {
+        await api.auth.lock(accountToken, token);
+      }
+    } catch {
+      // Clear local session even if remote lock fails.
+    } finally {
+      clearSession();
+      toast.info("Vault locked");
+    }
+  }, [token, accountToken, clearSession]);
 
   useEffect(() => {
     const initialize = async () => {
@@ -215,13 +305,14 @@ const Manager = () => {
         if (status.initialized && storedVaultToken && status.unlocked) {
           setToken(storedVaultToken);
           setIsUnlocked(true);
+          lastActivityRef.current = Date.now();
           await fetchCredentials(storedAccountToken, storedVaultToken);
         } else {
           clearSession();
         }
       } catch (error) {
         clearAccount();
-        toast.error(error.message || "Failed to bootstrap account.");
+        toast.error(formatApiError(error, "Failed to bootstrap account"));
       } finally {
         setIsBooting(false);
       }
@@ -243,16 +334,37 @@ const Manager = () => {
   }, []);
 
   useEffect(() => {
-    if (!isUnlocked || !token || !accountToken) {
-      return;
+    return () => {
+      clearSecretTimers();
+    };
+  }, [clearSecretTimers]);
+
+  useEffect(() => {
+    if (!isUnlocked) {
+      return undefined;
     }
 
-    const timeoutId = setTimeout(() => {
-      fetchCredentials(accountToken, token);
-    }, 300);
+    lastActivityRef.current = Date.now();
 
-    return () => clearTimeout(timeoutId);
-  }, [isUnlocked, token, accountToken, fetchCredentials]);
+    const markActive = () => {
+      lastActivityRef.current = Date.now();
+    };
+
+    window.addEventListener("pointerdown", markActive, { passive: true });
+    window.addEventListener("keydown", markActive, { passive: true });
+
+    const intervalId = window.setInterval(() => {
+      if (Date.now() - lastActivityRef.current >= IDLE_LOCK_MS) {
+        handleLock();
+      }
+    }, 60_000);
+
+    return () => {
+      window.removeEventListener("pointerdown", markActive);
+      window.removeEventListener("keydown", markActive);
+      window.clearInterval(intervalId);
+    };
+  }, [isUnlocked, handleLock]);
 
   const handleSetupSubmit = async (event) => {
     event.preventDefault();
@@ -269,11 +381,12 @@ const Manager = () => {
       setToken(newToken);
       setIsInitialized(true);
       setIsUnlocked(true);
+      lastActivityRef.current = Date.now();
       setSetupForm({ masterPassword: "", confirmMasterPassword: "" });
-      toast.success("Vault created and unlocked.");
+      toast.success("Vault created and unlocked");
       await fetchCredentials(accountToken, newToken);
     } catch (error) {
-      toast.error(error.message || "Failed to create vault.");
+      toast.error(formatApiError(error, "Failed to create vault"));
     } finally {
       setIsSubmitting(false);
     }
@@ -297,9 +410,9 @@ const Manager = () => {
 
       const statusResponse = await api.auth.status(newToken, undefined);
       setIsInitialized(Boolean(statusResponse.data?.initialized));
-      toast.success("Account created.");
+      toast.success("Account created");
     } catch (error) {
-      toast.error(error.message || "Failed to create account.");
+      toast.error(formatApiError(error, "Failed to create account"));
     } finally {
       setIsSubmitting(false);
     }
@@ -326,9 +439,9 @@ const Manager = () => {
 
       const statusResponse = await api.auth.status(newToken, undefined);
       setIsInitialized(Boolean(statusResponse.data?.initialized));
-      toast.success("Welcome back.");
+      toast.success("Signed in");
     } catch (error) {
-      toast.error(error.message || "Failed to login.");
+      toast.error(formatApiError(error, "Failed to sign in"));
     } finally {
       setIsSubmitting(false);
     }
@@ -340,10 +453,10 @@ const Manager = () => {
         await api.account.logout(accountToken);
       }
     } catch {
-      // Ignore logout API errors.
+      // Clear local state even if API logout fails.
     } finally {
       clearAccount();
-      toast.info("Logged out.");
+      toast.info("Signed out");
     }
   };
 
@@ -353,10 +466,10 @@ const Manager = () => {
 
     try {
       await api.account.requestPasswordReset({ email: resetForm.email });
-      toast.success("If that email exists, a reset link was sent.");
+      toast.success("If that email exists, a reset link was sent");
       setAuthMode("login");
     } catch (error) {
-      toast.error(error.message || "Failed to request reset link.");
+      toast.error(formatApiError(error, "Failed to request reset link"));
     } finally {
       setIsSubmitting(false);
     }
@@ -378,10 +491,13 @@ const Manager = () => {
         password: "",
         confirmPassword: "",
       });
+      if (window.location.search) {
+        window.history.replaceState({}, document.title, window.location.pathname);
+      }
       setAuthMode("login");
-      toast.success("Password updated. Please login.");
+      toast.success("Password updated");
     } catch (error) {
-      toast.error(error.message || "Failed to reset password.");
+      toast.error(formatApiError(error, "Failed to reset password"));
     } finally {
       setIsSubmitting(false);
     }
@@ -400,26 +516,14 @@ const Manager = () => {
       localStorage.setItem(TOKEN_KEY, newToken);
       setToken(newToken);
       setIsUnlocked(true);
+      lastActivityRef.current = Date.now();
       setUnlockPassword("");
-      toast.success("Vault unlocked.");
+      toast.success("Vault unlocked");
       await fetchCredentials(accountToken, newToken);
     } catch (error) {
-      toast.error(error.message || "Failed to unlock vault.");
+      toast.error(formatApiError(error, "Failed to unlock vault"));
     } finally {
       setIsSubmitting(false);
-    }
-  };
-
-  const handleLock = async () => {
-    try {
-      if (token && accountToken) {
-        await api.auth.lock(accountToken, token);
-      }
-    } catch {
-      // Ignore lock API failure and clear local session anyway.
-    } finally {
-      clearSession();
-      toast.info("Vault locked.");
     }
   };
 
@@ -449,7 +553,7 @@ const Manager = () => {
     }
 
     if (!editingId && !payload.password) {
-      toast.error("Password is required when creating a credential.");
+      toast.error("Password is required when creating a credential");
       return;
     }
 
@@ -457,16 +561,16 @@ const Manager = () => {
     try {
       if (editingId) {
         await api.credentials.update(accountToken, token, editingId, payload);
-        toast.success("Credential updated.");
+        toast.success("Credential updated");
       } else {
         await api.credentials.create(accountToken, token, payload);
-        toast.success("Credential saved.");
+        toast.success("Credential saved");
       }
 
       resetCredentialForm();
       await fetchCredentials(accountToken, token);
     } catch (error) {
-      toast.error(error.message || "Failed to save credential.");
+      toast.error(formatApiError(error, "Failed to save credential"));
     } finally {
       setIsSubmitting(false);
     }
@@ -483,6 +587,10 @@ const Manager = () => {
       category: item.category || "General",
       favorite: Boolean(item.favorite),
     });
+    document.getElementById("vault-editor")?.scrollIntoView({
+      behavior: "smooth",
+      block: "start",
+    });
   };
 
   const handleDelete = async (id) => {
@@ -493,25 +601,17 @@ const Manager = () => {
 
     try {
       await api.credentials.delete(accountToken, token, id);
-      setRevealedSecrets((current) => {
-        const next = { ...current };
-        delete next[id];
-        return next;
-      });
-      toast.success("Credential deleted.");
+      hideSecret(id);
+      toast.success("Credential deleted");
       await fetchCredentials(accountToken, token);
     } catch (error) {
-      toast.error(error.message || "Failed to delete credential.");
+      toast.error(formatApiError(error, "Failed to delete credential"));
     }
   };
 
   const toggleSecret = async (id) => {
     if (revealedSecrets[id]) {
-      setRevealedSecrets((current) => {
-        const next = { ...current };
-        delete next[id];
-        return next;
-      });
+      hideSecret(id);
       return;
     }
 
@@ -521,27 +621,42 @@ const Manager = () => {
         ...current,
         [id]: response.data.password,
       }));
+
+      const existingTimer = secretTimersRef.current.get(id);
+      if (existingTimer) {
+        clearTimeout(existingTimer);
+      }
+      const timerId = window.setTimeout(() => {
+        hideSecret(id);
+      }, SECRET_REVEAL_TTL_MS);
+      secretTimersRef.current.set(id, timerId);
+
       api.credentials.touch(accountToken, token, id).catch(() => {
-        // No-op: this metadata update should not block UX.
+        // Metadata update should not interrupt secret reveal.
       });
     } catch (error) {
-      toast.error(error.message || "Failed to reveal password.");
+      toast.error(formatApiError(error, "Failed to reveal password"));
     }
   };
 
   const copyText = async (text, label) => {
     try {
       await navigator.clipboard.writeText(text);
-      toast.success(`${label} copied.`);
+      toast.success(`${label} copied`);
     } catch {
-      toast.error("Copy failed.");
+      toast.error("Copy failed");
     }
+  };
+
+  const dismissLegacyImport = () => {
+    localStorage.setItem(getLegacyImportKey(accountEmail), "true");
+    setLegacyDismissed(true);
   };
 
   const importLegacy = async () => {
     const raw = localStorage.getItem("passwords");
     if (!raw) {
-      toast.info("No local legacy passwords found.");
+      toast.info("No local legacy passwords found");
       return;
     }
 
@@ -552,7 +667,7 @@ const Manager = () => {
         : [];
 
       if (normalized.length === 0) {
-        toast.info("No valid legacy entries were found.");
+        toast.info("No valid legacy entries found");
         return;
       }
 
@@ -561,19 +676,20 @@ const Manager = () => {
         token,
         normalized,
       );
-      localStorage.setItem(LEGACY_IMPORT_KEY, "true");
-      toast.success(`Imported ${response.data.importedCount} legacy entries.`);
+      localStorage.setItem(getLegacyImportKey(accountEmail), "true");
+      setLegacyDismissed(true);
+      toast.success(`Imported ${response.data.importedCount} legacy entries`);
       await fetchCredentials(accountToken, token);
     } catch (error) {
-      toast.error(error.message || "Failed to import legacy credentials.");
+      toast.error(formatApiError(error, "Failed to import legacy credentials"));
     }
   };
 
   const renderAccountLogin = () => (
     <section className="vault-panel">
-      <h2 className="vault-title">Login to VaultGuard</h2>
+      <h2 className="vault-title">Sign in to VaultGuard</h2>
       <p className="vault-subtitle">
-        Sign in to your account to access your personal vault.
+        Access your personal encrypted credential store
       </p>
       <form onSubmit={handleLoginSubmit} className="vault-form">
         <label>
@@ -604,11 +720,11 @@ const Manager = () => {
             }
             required
             minLength={8}
-            placeholder="Enter your password"
+            placeholder="Enter password"
           />
         </label>
         <button type="submit" className="btn-primary" disabled={isSubmitting}>
-          {isSubmitting ? "Signing in..." : "Sign in"}
+          {isSubmitting ? "Signing in" : "Sign in"}
         </button>
         <div className="form-actions">
           <button
@@ -623,7 +739,7 @@ const Manager = () => {
             className="btn-link"
             onClick={() => setAuthMode("reset-request")}
           >
-            Forgot password?
+            Forgot password
           </button>
         </div>
       </form>
@@ -632,10 +748,9 @@ const Manager = () => {
 
   const renderAccountSignup = () => (
     <section className="vault-panel">
-      <h2 className="vault-title">Create your account</h2>
+      <h2 className="vault-title">Create account</h2>
       <p className="vault-subtitle">
-        Your vault stays personal to your account. Create login credentials to
-        get started.
+        Register an account to isolate and encrypt your personal vault
       </p>
       <form onSubmit={handleSignupSubmit} className="vault-form">
         <label>
@@ -682,11 +797,11 @@ const Manager = () => {
             }
             required
             minLength={8}
-            placeholder="Repeat your password"
+            placeholder="Repeat password"
           />
         </label>
         <button type="submit" className="btn-primary" disabled={isSubmitting}>
-          {isSubmitting ? "Creating account..." : "Create account"}
+          {isSubmitting ? "Creating account" : "Create account"}
         </button>
         <div className="form-actions">
           <button
@@ -694,7 +809,7 @@ const Manager = () => {
             className="btn-link"
             onClick={() => setAuthMode("login")}
           >
-            I already have an account
+            Back to sign in
           </button>
         </div>
       </form>
@@ -705,7 +820,7 @@ const Manager = () => {
     <section className="vault-panel">
       <h2 className="vault-title">Reset account password</h2>
       <p className="vault-subtitle">
-        Enter your account email to receive a reset link.
+        Enter your account email to receive a reset link
       </p>
       <form onSubmit={handlePasswordResetRequest} className="vault-form">
         <label>
@@ -724,7 +839,7 @@ const Manager = () => {
           />
         </label>
         <button type="submit" className="btn-primary" disabled={isSubmitting}>
-          {isSubmitting ? "Sending..." : "Send reset link"}
+          {isSubmitting ? "Sending link" : "Send reset link"}
         </button>
         <div className="form-actions">
           <button
@@ -732,7 +847,7 @@ const Manager = () => {
             className="btn-link"
             onClick={() => setAuthMode("login")}
           >
-            Back to login
+            Back to sign in
           </button>
         </div>
       </form>
@@ -741,9 +856,9 @@ const Manager = () => {
 
   const renderPasswordResetConfirm = () => (
     <section className="vault-panel">
-      <h2 className="vault-title">Choose a new password</h2>
+      <h2 className="vault-title">Set a new password</h2>
       <p className="vault-subtitle">
-        Enter the reset token and a new account password.
+        Enter your reset token and choose a new account password
       </p>
       <form onSubmit={handlePasswordResetConfirm} className="vault-form">
         <label>
@@ -758,7 +873,7 @@ const Manager = () => {
               }))
             }
             required
-            placeholder="Paste the token from email"
+            placeholder="Paste token from email"
           />
         </label>
         <label>
@@ -790,11 +905,11 @@ const Manager = () => {
             }
             required
             minLength={8}
-            placeholder="Repeat your password"
+            placeholder="Repeat password"
           />
         </label>
         <button type="submit" className="btn-primary" disabled={isSubmitting}>
-          {isSubmitting ? "Updating..." : "Update password"}
+          {isSubmitting ? "Updating password" : "Update password"}
         </button>
         <div className="form-actions">
           <button
@@ -802,7 +917,7 @@ const Manager = () => {
             className="btn-link"
             onClick={() => setAuthMode("login")}
           >
-            Back to login
+            Back to sign in
           </button>
         </div>
       </form>
@@ -825,89 +940,96 @@ const Manager = () => {
     return renderAccountLogin();
   };
 
-  const renderVaultSetup = () => {
-    return (
-      <section className="vault-panel">
-        <h2 className="vault-title">Create your vault</h2>
-        <p className="vault-subtitle">
-          Set one strong master password. It unlocks your encrypted credential
-          store.
-        </p>
-        <form onSubmit={handleSetupSubmit} className="vault-form">
-          <label>
-            Master password
-            <input
-              type="password"
-              value={setupForm.masterPassword}
-              onChange={(event) =>
-                setSetupForm((current) => ({
-                  ...current,
-                  masterPassword: event.target.value,
-                }))
-              }
-              required
-              minLength={8}
-              placeholder="At least 8 characters"
-            />
-          </label>
+  const renderVaultSetup = () => (
+    <section className="vault-panel">
+      <h2 className="vault-title">Create vault master password</h2>
+      <p className="vault-subtitle">
+        Set a strong master password to encrypt and unlock your credentials
+      </p>
+      <form onSubmit={handleSetupSubmit} className="vault-form">
+        <label>
+          Master password
+          <input
+            type="password"
+            value={setupForm.masterPassword}
+            onChange={(event) =>
+              setSetupForm((current) => ({
+                ...current,
+                masterPassword: event.target.value,
+              }))
+            }
+            required
+            minLength={8}
+            placeholder="At least 8 characters"
+          />
+        </label>
 
-          <label>
-            Confirm master password
-            <input
-              type="password"
-              value={setupForm.confirmMasterPassword}
-              onChange={(event) =>
-                setSetupForm((current) => ({
-                  ...current,
-                  confirmMasterPassword: event.target.value,
-                }))
-              }
-              required
-              minLength={8}
-              placeholder="Repeat your master password"
-            />
-          </label>
+        <label>
+          Confirm master password
+          <input
+            type="password"
+            value={setupForm.confirmMasterPassword}
+            onChange={(event) =>
+              setSetupForm((current) => ({
+                ...current,
+                confirmMasterPassword: event.target.value,
+              }))
+            }
+            required
+            minLength={8}
+            placeholder="Repeat master password"
+          />
+        </label>
 
-          <button type="submit" className="btn-primary" disabled={isSubmitting}>
-            {isSubmitting ? "Creating vault..." : "Create vault"}
-          </button>
-        </form>
-      </section>
-    );
-  };
+        <button type="submit" className="btn-primary" disabled={isSubmitting}>
+          {isSubmitting ? "Creating vault" : "Create vault"}
+        </button>
+      </form>
+    </section>
+  );
 
-  const renderVaultUnlock = () => {
-    return (
-      <section className="vault-panel">
-        <h2 className="vault-title">Unlock vault</h2>
-        <p className="vault-subtitle">
-          Enter your master password to access credentials.
-        </p>
-        <form onSubmit={handleUnlockSubmit} className="vault-form">
-          <label>
-            Master password
-            <input
-              type="password"
-              value={unlockPassword}
-              onChange={(event) => setUnlockPassword(event.target.value)}
-              required
-              minLength={8}
-              placeholder="Enter master password"
-            />
-          </label>
+  const renderVaultUnlock = () => (
+    <section className="vault-panel">
+      <h2 className="vault-title">Unlock vault</h2>
+      <p className="vault-subtitle">
+        Enter your master password to decrypt credentials
+      </p>
+      <form onSubmit={handleUnlockSubmit} className="vault-form">
+        <label>
+          Master password
+          <input
+            type="password"
+            value={unlockPassword}
+            onChange={(event) => setUnlockPassword(event.target.value)}
+            required
+            minLength={8}
+            placeholder="Enter master password"
+          />
+        </label>
 
-          <button type="submit" className="btn-primary" disabled={isSubmitting}>
-            {isSubmitting ? "Unlocking..." : "Unlock vault"}
-          </button>
-        </form>
-      </section>
-    );
+        <button type="submit" className="btn-primary" disabled={isSubmitting}>
+          {isSubmitting ? "Unlocking" : "Unlock vault"}
+        </button>
+      </form>
+    </section>
+  );
+
+  const renderSiteLabel = (site) => {
+    if (isSafeHttpUrl(site)) {
+      return (
+        <a href={site} target="_blank" rel="noreferrer">
+          {site}
+        </a>
+      );
+    }
+
+    return <span>{site}</span>;
   };
 
   if (isBooting) {
     return (
       <div className="vault-panel">
-        <h2 className="vault-title">Loading vault...</h2>
+        <h2 className="vault-title">Loading vault</h2>
       </div>
     );
   }
@@ -915,7 +1037,7 @@ const Manager = () => {
   if (!isAuthenticated) {
     return (
       <>
-        <ToastContainer position="top-right" autoClose={2800} theme="colored" />
+        <ToastContainer position="top-right" autoClose={2800} theme="light" />
         {renderAccountGate()}
       </>
     );
@@ -924,7 +1046,7 @@ const Manager = () => {
   if (!isInitialized) {
     return (
       <>
-        <ToastContainer position="top-right" autoClose={2800} theme="colored" />
+        <ToastContainer position="top-right" autoClose={2800} theme="light" />
         {renderVaultSetup()}
       </>
     );
@@ -933,7 +1055,7 @@ const Manager = () => {
   if (!isUnlocked) {
     return (
       <>
-        <ToastContainer position="top-right" autoClose={2800} theme="colored" />
+        <ToastContainer position="top-right" autoClose={2800} theme="light" />
         {renderVaultUnlock()}
       </>
     );
@@ -941,26 +1063,22 @@ const Manager = () => {
 
   return (
     <>
-      <ToastContainer position="top-right" autoClose={2800} theme="colored" />
+      <ToastContainer position="top-right" autoClose={2800} theme="light" />
 
       <section className="manager-shell">
         <header className="manager-header">
           <div>
-            <p className="eyebrow">Secure Workspace</p>
-            <h2>Password Vault Dashboard</h2>
+            <p className="eyebrow">Credential ledger</p>
+            <h2>Password Vault</h2>
             {accountEmail && (
-              <p className="manager-subtitle">Signed in as {accountEmail}</p>
+              <p className="manager-subtitle">{accountEmail}</p>
             )}
-            <p>
-              Manage, search, and rotate credentials with encrypted storage.
-              Keep every account in one place and access it in seconds.
-            </p>
           </div>
 
           <div className="manager-actions">
             <button
               type="button"
-              className="btn-ghost"
+              className="btn-primary btn-compact"
               onClick={() =>
                 document.getElementById("vault-editor")?.scrollIntoView({
                   behavior: "smooth",
@@ -968,13 +1086,13 @@ const Manager = () => {
                 })
               }
             >
-              Add new credential
+              Add credential
             </button>
-            <button onClick={handleLock} className="btn-ghost" type="button">
+            <button onClick={handleLock} className="btn-ghost btn-compact" type="button">
               Lock vault
             </button>
-            <button onClick={handleLogout} className="btn-ghost" type="button">
-              Log out
+            <button onClick={handleLogout} className="btn-ghost btn-compact" type="button">
+              Sign out
             </button>
           </div>
         </header>
@@ -997,25 +1115,34 @@ const Manager = () => {
         {legacyImportNeeded && (
           <div className="legacy-callout">
             <div>
-              <strong>Legacy local data found.</strong>
+              <strong>Legacy local passwords detected</strong>
               <p>
-                Import passwords from your previous localStorage-based manager.
+                Import entries stored in browser localStorage into this encrypted vault
               </p>
             </div>
-            <button
-              type="button"
-              className="btn-primary"
-              onClick={importLegacy}
-            >
-              Import legacy data
-            </button>
+            <div className="legacy-actions">
+              <button
+                type="button"
+                className="btn-primary btn-compact"
+                onClick={importLegacy}
+              >
+                Import legacy data
+              </button>
+              <button
+                type="button"
+                className="btn-ghost btn-compact"
+                onClick={dismissLegacyImport}
+              >
+                Dismiss
+              </button>
+            </div>
           </div>
         )}
 
         <div className="workspace-grid">
           <section id="vault-editor" className="editor-card">
             <div className="card-head">
-              <h3>{editingId ? "Edit credential" : "Add credential"}</h3>
+              <h3>{editingId ? "Edit credential" : "New credential"}</h3>
               {editingId && (
                 <button
                   type="button"
@@ -1045,7 +1172,7 @@ const Manager = () => {
               </label>
 
               <label>
-                Username / Email
+                Username or email
                 <input
                   type="text"
                   value={form.username}
@@ -1056,12 +1183,13 @@ const Manager = () => {
                     }))
                   }
                   placeholder="user@company.com"
+                  minLength={3}
                   required
                 />
               </label>
 
               <label>
-                Password {editingId ? "(leave blank to keep current)" : ""}
+                Password {editingId ? "(optional)" : ""}
                 <div className="password-row">
                   <input
                     type={showFormPassword ? "text" : "password"}
@@ -1073,10 +1201,9 @@ const Manager = () => {
                       }))
                     }
                     placeholder={
-                      editingId
-                        ? "Set a new password only if needed"
-                        : "Enter strong password"
+                      editingId ? "Leave blank to keep" : "At least 6 characters"
                     }
+                    minLength={editingId ? undefined : 6}
                     required={!editingId}
                   />
                   <button
@@ -1102,9 +1229,15 @@ const Manager = () => {
               </label>
 
               <div className="strength-wrap">
-                <span>{strength.label}</span>
+                <div className="strength-head">
+                  <span>Strength</span>
+                  <span className="strength-label">{strength.label}</span>
+                </div>
                 <div className="strength-bar">
-                  <div style={{ width: `${strength.percent}%` }} />
+                  <div
+                    data-tone={strength.tone}
+                    style={{ width: `${strength.percent}%` }}
+                  />
                 </div>
               </div>
 
@@ -1120,7 +1253,7 @@ const Manager = () => {
                         category: event.target.value,
                       }))
                     }
-                    placeholder="Work"
+                    placeholder="General"
                   />
                 </label>
 
@@ -1135,7 +1268,7 @@ const Manager = () => {
                         tags: event.target.value,
                       }))
                     }
-                    placeholder="finance, infra"
+                    placeholder="work, finance"
                   />
                 </label>
               </div>
@@ -1176,7 +1309,7 @@ const Manager = () => {
                   disabled={isSubmitting}
                 >
                   {isSubmitting
-                    ? "Saving..."
+                    ? "Saving"
                     : editingId
                       ? "Update credential"
                       : "Save credential"}
@@ -1187,7 +1320,7 @@ const Manager = () => {
                   onClick={resetCredentialForm}
                   disabled={isSubmitting}
                 >
-                  {editingId ? "Discard changes" : "Clear form"}
+                  {editingId ? "Discard" : "Clear"}
                 </button>
               </div>
             </form>
@@ -1198,7 +1331,7 @@ const Manager = () => {
               <div>
                 <h3>Credentials</h3>
                 <p className="card-subtitle">
-                  {credentials.length} visible entries
+                  {filteredCredentials.length} of {credentials.length} entries
                 </p>
               </div>
               <button
@@ -1217,7 +1350,7 @@ const Manager = () => {
             <div className="filters">
               <input
                 type="text"
-                placeholder="Search site, username, notes"
+                placeholder="Search site, username, notes, tags"
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
               />
@@ -1239,15 +1372,15 @@ const Manager = () => {
                   checked={favoriteOnly}
                   onChange={(event) => setFavoriteOnly(event.target.checked)}
                 />
-                Favorites only
+                Favorites
               </label>
             </div>
 
             {isLoadingCredentials ? (
-              <p className="empty-hint">Loading credentials...</p>
-            ) : credentials.length === 0 ? (
+              <p className="empty-hint">Loading credentials</p>
+            ) : filteredCredentials.length === 0 ? (
               <p className="empty-hint">
-                No credentials found for current filters.
+                No credentials match the current filters
               </p>
             ) : (
               <>
@@ -1258,84 +1391,102 @@ const Manager = () => {
                         <th>Site</th>
                         <th>Username</th>
                         <th>Password</th>
-                        <th>Meta</th>
+                        <th>Details</th>
                         <th>Actions</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {credentials.map((item) => (
+                      {filteredCredentials.map((item) => (
                         <tr key={item.id}>
                           <td>
-                            <a
-                              href={item.site}
-                              target="_blank"
-                              rel="noreferrer"
-                            >
-                              {item.site}
-                            </a>
-                            <button
-                              type="button"
-                              className="btn-link"
-                              onClick={() => copyText(item.site, "Site")}
-                            >
-                              Copy
-                            </button>
+                            <div className="cell-primary">
+                              {renderSiteLabel(item.site)}
+                              <button
+                                type="button"
+                                className="btn-link"
+                                onClick={() => copyText(item.site, "Site")}
+                              >
+                                Copy
+                              </button>
+                            </div>
                           </td>
                           <td>
-                            {item.username}
-                            <button
-                              type="button"
-                              className="btn-link"
-                              onClick={() =>
-                                copyText(item.username, "Username")
-                              }
-                            >
-                              Copy
-                            </button>
-                          </td>
-                          <td>
-                            <span className="secret-pill">
-                              {revealedSecrets[item.id] || "********"}
-                            </span>
-                            <button
-                              type="button"
-                              className="btn-link"
-                              onClick={() => toggleSecret(item.id)}
-                            >
-                              {revealedSecrets[item.id] ? "Hide" : "Reveal"}
-                            </button>
-                            {revealedSecrets[item.id] && (
+                            <div className="cell-primary">
+                              <span>{item.username}</span>
                               <button
                                 type="button"
                                 className="btn-link"
                                 onClick={() =>
-                                  copyText(revealedSecrets[item.id], "Password")
+                                  copyText(item.username, "Username")
                                 }
                               >
                                 Copy
                               </button>
-                            )}
+                            </div>
+                          </td>
+                          <td>
+                            <div className="secret-cell">
+                              <span className="secret-pill">
+                                {revealedSecrets[item.id] || "••••••••"}
+                              </span>
+                              <button
+                                type="button"
+                                className="btn-link"
+                                onClick={() => toggleSecret(item.id)}
+                              >
+                                {revealedSecrets[item.id] ? "Hide" : "Reveal"}
+                              </button>
+                              {revealedSecrets[item.id] && (
+                                <button
+                                  type="button"
+                                  className="btn-link"
+                                  onClick={() =>
+                                    copyText(
+                                      revealedSecrets[item.id],
+                                      "Password",
+                                    )
+                                  }
+                                >
+                                  Copy
+                                </button>
+                              )}
+                            </div>
                           </td>
                           <td>
                             <div className="meta-stack">
-                              <span>{item.category || "General"}</span>
-                              <span>
-                                {item.favorite ? "Favorite" : "Standard"}
-                              </span>
+                              <div className="meta-head">
+                                <span>{item.category || "General"}</span>
+                                {item.favorite && (
+                                  <span className="favorite-flag">Favorite</span>
+                                )}
+                              </div>
+                              {Array.isArray(item.tags) &&
+                                item.tags.length > 0 && (
+                                  <div className="tag-list">
+                                    {item.tags.map((tag) => (
+                                      <span key={tag} className="tag-chip">
+                                        {tag}
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
+                              {item.notes && (
+                                <p className="entry-notes">{item.notes}</p>
+                              )}
                             </div>
                           </td>
                           <td>
                             <div className="action-row">
                               <button
                                 type="button"
-                                className="btn-link"
+                                className="btn-chip"
                                 onClick={() => handleEdit(item)}
                               >
                                 Edit
                               </button>
                               <button
                                 type="button"
-                                className="btn-link danger"
+                                className="btn-chip danger"
                                 onClick={() => handleDelete(item.id)}
                               >
                                 Delete
@@ -1349,23 +1500,41 @@ const Manager = () => {
                 </div>
 
                 <div className="mobile-cards">
-                  {credentials.map((item) => (
+                  {filteredCredentials.map((item) => (
                     <article key={item.id}>
                       <header>
-                        <a href={item.site} target="_blank" rel="noreferrer">
-                          {item.site}
-                        </a>
-                        <span>{item.favorite ? "Favorite" : "Standard"}</span>
+                        <div className="cell-primary">
+                          {renderSiteLabel(item.site)}
+                        </div>
+                        <span className="mobile-meta">
+                          {item.category || "General"}
+                          {item.favorite ? " · Favorite" : ""}
+                        </span>
                       </header>
 
-                      <p>{item.username}</p>
-                      <p>{item.category || "General"}</p>
-                      <p>{revealedSecrets[item.id] || "********"}</p>
+                      <p className="mobile-username">{item.username}</p>
+                      <p className="secret-pill">
+                        {revealedSecrets[item.id] || "••••••••"}
+                      </p>
+
+                      {Array.isArray(item.tags) && item.tags.length > 0 && (
+                        <div className="tag-list">
+                          {item.tags.map((tag) => (
+                            <span key={tag} className="tag-chip">
+                              {tag}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      {item.notes && (
+                        <p className="entry-notes">{item.notes}</p>
+                      )}
 
                       <div className="action-row">
                         <button
                           type="button"
-                          className="btn-link"
+                          className="btn-chip"
                           onClick={() => toggleSecret(item.id)}
                         >
                           {revealedSecrets[item.id] ? "Hide" : "Reveal"}
@@ -1373,7 +1542,7 @@ const Manager = () => {
                         {revealedSecrets[item.id] && (
                           <button
                             type="button"
-                            className="btn-link"
+                            className="btn-chip"
                             onClick={() =>
                               copyText(revealedSecrets[item.id], "Password")
                             }
@@ -1383,14 +1552,14 @@ const Manager = () => {
                         )}
                         <button
                           type="button"
-                          className="btn-link"
+                          className="btn-chip"
                           onClick={() => handleEdit(item)}
                         >
                           Edit
                         </button>
                         <button
                           type="button"
-                          className="btn-link danger"
+                          className="btn-chip danger"
                           onClick={() => handleDelete(item.id)}
                         >
                           Delete
