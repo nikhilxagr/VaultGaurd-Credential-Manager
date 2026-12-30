@@ -1,6 +1,7 @@
 const {
   randomBytes,
   scrypt: scryptCallback,
+  hkdfSync,
   createCipheriv,
   createDecipheriv,
   timingSafeEqual,
@@ -17,6 +18,12 @@ const IV_LENGTH = 12;
 const KDF_ALGORITHM_ARGON2ID = "argon2id";
 const KDF_ALGORITHM_SCRYPT = "scrypt";
 
+const KDF_VERSION_LEGACY = 1;
+const KDF_VERSION_HKDF_SPLIT = 2;
+
+const HKDF_AUTH_INFO = Buffer.from("vaultguard:vault-auth:v1", "utf8");
+const HKDF_KEK_INFO = Buffer.from("vaultguard:vault-kek:v1", "utf8");
+
 const DEFAULT_ARGON2_TIME_COST = 3;
 const DEFAULT_ARGON2_MEMORY_COST_KIB = 65536;
 const DEFAULT_ARGON2_PARALLELISM = 1;
@@ -28,6 +35,7 @@ const createArgon2KdfConfig = ({
 } = {}) => {
   return {
     algorithm: KDF_ALGORITHM_ARGON2ID,
+    version: KDF_VERSION_HKDF_SPLIT,
     keyLength: KEY_LENGTH,
     salt: randomBytes(16).toString("base64"),
     timeCost,
@@ -40,6 +48,7 @@ const normalizeKdfConfig = (kdfConfigOrSalt) => {
   if (typeof kdfConfigOrSalt === "string") {
     return {
       algorithm: KDF_ALGORITHM_SCRYPT,
+      version: KDF_VERSION_LEGACY,
       keyLength: KEY_LENGTH,
       salt: kdfConfigOrSalt,
     };
@@ -61,6 +70,9 @@ const normalizeKdfConfig = (kdfConfigOrSalt) => {
 
   return {
     algorithm,
+    version: Number.isInteger(kdfConfigOrSalt.version)
+      ? kdfConfigOrSalt.version
+      : KDF_VERSION_LEGACY,
     keyLength: Number.isInteger(kdfConfigOrSalt.keyLength)
       ? kdfConfigOrSalt.keyLength
       : KEY_LENGTH,
@@ -103,6 +115,38 @@ const deriveKey = async (password, kdfConfigOrSalt) => {
 const hashPassword = async (password, kdfConfigOrSalt) => {
   const derived = await deriveKey(password, kdfConfigOrSalt);
   return Buffer.from(derived).toString("base64");
+};
+
+const deriveVaultSecrets = async (password, kdfConfigOrSalt) => {
+  const kdf = normalizeKdfConfig(kdfConfigOrSalt);
+  const masterSecret = Buffer.from(await deriveKey(password, kdf));
+
+  if (kdf.version >= KDF_VERSION_HKDF_SPLIT) {
+    try {
+      const salt = Buffer.from(kdf.salt, "base64");
+      const authVerifier = Buffer.from(
+        hkdfSync("sha256", masterSecret, salt, HKDF_AUTH_INFO, KEY_LENGTH),
+      );
+      const keyEncryptionKey = Buffer.from(
+        hkdfSync("sha256", masterSecret, salt, HKDF_KEK_INFO, KEY_LENGTH),
+      );
+
+      return {
+        passwordHash: authVerifier.toString("base64"),
+        keyEncryptionKey,
+        isLegacyScheme: false,
+      };
+    } finally {
+      masterSecret.fill(0);
+    }
+  }
+
+  // Legacy v1 vaults derived a single shared key for both verification and wrapping.
+  return {
+    passwordHash: masterSecret.toString("base64"),
+    keyEncryptionKey: masterSecret,
+    isLegacyScheme: true,
+  };
 };
 
 const encryptText = (plainText, keyBuffer) => {
@@ -159,8 +203,11 @@ module.exports = {
   randomBytes,
   KDF_ALGORITHM_ARGON2ID,
   KDF_ALGORITHM_SCRYPT,
+  KDF_VERSION_LEGACY,
+  KDF_VERSION_HKDF_SPLIT,
   createArgon2KdfConfig,
   deriveKey,
+  deriveVaultSecrets,
   hashPassword,
   encryptText,
   decryptText,

@@ -6,9 +6,9 @@ const {
   randomBytes,
   KDF_ALGORITHM_ARGON2ID,
   KDF_ALGORITHM_SCRYPT,
+  KDF_VERSION_LEGACY,
   createArgon2KdfConfig,
-  deriveKey,
-  hashPassword,
+  deriveVaultSecrets,
   encryptBuffer,
   decryptToBuffer,
   safeCompareBase64,
@@ -53,6 +53,9 @@ const cleanupExpiredSessions = () => {
 
   for (const [token, session] of sessions.entries()) {
     if (session.expiresAt <= now) {
+      if (Buffer.isBuffer(session.vaultKey)) {
+        session.vaultKey.fill(0);
+      }
       sessions.delete(token);
     }
   }
@@ -81,6 +84,9 @@ const getMetadataKdfConfig = (metadata) => {
       ...metadata.kdf,
       algorithm: metadata.kdf.algorithm || KDF_ALGORITHM_ARGON2ID,
       keyLength: metadata.kdf.keyLength || 32,
+      version: Number.isInteger(metadata.kdf.version)
+        ? metadata.kdf.version
+        : KDF_VERSION_LEGACY,
     };
   }
 
@@ -89,18 +95,25 @@ const getMetadataKdfConfig = (metadata) => {
       algorithm: KDF_ALGORITHM_SCRYPT,
       keyLength: 32,
       salt: metadata.salt,
+      version: KDF_VERSION_LEGACY,
     };
   }
 
   throw new HttpError(500, "Vault metadata is missing KDF configuration.");
 };
 
-const migrateLegacyKdf = async (userId, masterPassword, vaultKey) => {
+const migrateVaultKdf = async (userId, masterPassword, vaultKey) => {
   const objectId = toObjectId(userId);
   const nextKdf = buildVaultKdfConfig();
-  const nextPasswordHash = await hashPassword(masterPassword, nextKdf);
-  const nextKeyEncryptionKey = await deriveKey(masterPassword, nextKdf);
-  const nextWrappedVaultKey = encryptBuffer(vaultKey, nextKeyEncryptionKey);
+  const { passwordHash: nextPasswordHash, keyEncryptionKey: nextKeyEncryptionKey } =
+    await deriveVaultSecrets(masterPassword, nextKdf);
+
+  let nextWrappedVaultKey;
+  try {
+    nextWrappedVaultKey = encryptBuffer(vaultKey, nextKeyEncryptionKey);
+  } finally {
+    nextKeyEncryptionKey.fill(0);
+  }
 
   await getMetaCollection().updateOne(
     { userId: objectId },
@@ -137,10 +150,20 @@ const setupMasterPassword = async (userId, masterPassword) => {
 
   const objectId = toObjectId(userId);
   const kdf = buildVaultKdfConfig();
-  const passwordHash = await hashPassword(masterPassword, kdf);
-  const keyEncryptionKey = await deriveKey(masterPassword, kdf);
+  const { passwordHash, keyEncryptionKey } = await deriveVaultSecrets(
+    masterPassword,
+    kdf,
+  );
   const vaultKey = randomBytes(32);
-  const wrappedVaultKey = encryptBuffer(vaultKey, keyEncryptionKey);
+
+  let wrappedVaultKey;
+  try {
+    wrappedVaultKey = encryptBuffer(vaultKey, keyEncryptionKey);
+  } finally {
+    keyEncryptionKey.fill(0);
+    vaultKey.fill(0);
+  }
+
   const now = new Date();
 
   await getMetaCollection().insertOne({
@@ -161,20 +184,28 @@ const setupMasterPassword = async (userId, masterPassword) => {
 const unlockVault = async (userId, masterPassword) => {
   const metadata = await ensureVaultMetadata(userId);
   const kdf = getMetadataKdfConfig(metadata);
-  const computedHash = await hashPassword(masterPassword, kdf);
+  const { passwordHash, keyEncryptionKey, isLegacyScheme } =
+    await deriveVaultSecrets(masterPassword, kdf);
 
-  if (!safeCompareBase64(computedHash, metadata.passwordHash)) {
+  if (!safeCompareBase64(passwordHash, metadata.passwordHash)) {
+    keyEncryptionKey.fill(0);
     throw new HttpError(401, "Invalid master password.");
   }
 
-  const keyEncryptionKey = await deriveKey(masterPassword, kdf);
-  const vaultKey = decryptToBuffer(metadata.wrappedVaultKey, keyEncryptionKey);
+  let vaultKey;
+  try {
+    vaultKey = decryptToBuffer(metadata.wrappedVaultKey, keyEncryptionKey);
+  } finally {
+    keyEncryptionKey.fill(0);
+  }
 
-  if (kdf.algorithm === KDF_ALGORITHM_SCRYPT) {
-    // Opportunistic migration keeps legacy users working while upgrading KDF posture.
-    migrateLegacyKdf(userId, masterPassword, vaultKey).catch((error) => {
+  if (isLegacyScheme || kdf.algorithm === KDF_ALGORITHM_SCRYPT) {
+    // Opportunistic migration upgrades legacy scrypt and v1 argon2id vaults to HKDF-split keys.
+    try {
+      await migrateVaultKdf(userId, masterPassword, vaultKey);
+    } catch (error) {
       console.warn("Legacy vault KDF migration failed:", error.message);
-    });
+    }
   }
 
   const token = randomBytes(32).toString("hex");
@@ -222,6 +253,11 @@ const getSession = (token, userId) => {
 const lockSession = (token) => {
   if (!token) {
     return false;
+  }
+
+  const session = sessions.get(token);
+  if (session && Buffer.isBuffer(session.vaultKey)) {
+    session.vaultKey.fill(0);
   }
 
   return sessions.delete(token);
