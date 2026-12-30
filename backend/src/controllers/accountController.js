@@ -2,11 +2,13 @@ const config = require("../config/env");
 const {
   createUser,
   authenticateUser,
+  revokeUserSessions,
   getUserByEmail,
   createPasswordResetToken,
   consumePasswordResetToken,
   resetPassword,
 } = require("../services/accountService");
+const { clearUserSessions } = require("../services/vaultService");
 const {
   validateEmail,
   validateAccountPassword,
@@ -14,7 +16,10 @@ const {
 } = require("../utils/validators");
 const { HttpError } = require("../utils/httpError");
 const { signAccessToken } = require("../utils/jwt");
-const { sendPasswordResetEmail } = require("../utils/mailer");
+const {
+  isMailerConfigured,
+  sendPasswordResetEmail,
+} = require("../utils/mailer");
 
 const signupController = async (req, res) => {
   const email = normalizeString(req.body.email).toLowerCase();
@@ -28,8 +33,8 @@ const signupController = async (req, res) => {
     throw new HttpError(400, "Password confirmation does not match.");
   }
 
-  const user = await createUser({ email, password });
-  const token = signAccessToken(user);
+  const { user, tokenVersion } = await createUser({ email, password });
+  const token = signAccessToken(user, tokenVersion);
 
   return res.status(201).json({
     ok: true,
@@ -48,8 +53,8 @@ const loginController = async (req, res) => {
   validateEmail(email);
   validateAccountPassword(password);
 
-  const user = await authenticateUser({ email, password });
-  const token = signAccessToken(user);
+  const { user, tokenVersion } = await authenticateUser({ email, password });
+  const token = signAccessToken(user, tokenVersion);
 
   return res.status(200).json({
     ok: true,
@@ -70,7 +75,10 @@ const meController = async (req, res) => {
   });
 };
 
-const logoutController = async (_req, res) => {
+const logoutController = async (req, res) => {
+  await revokeUserSessions(req.user.id);
+  clearUserSessions(req.user.id);
+
   return res.status(200).json({
     ok: true,
     message: "Logged out.",
@@ -80,6 +88,10 @@ const logoutController = async (_req, res) => {
 const requestPasswordResetController = async (req, res) => {
   const email = normalizeString(req.body.email).toLowerCase();
   validateEmail(email);
+
+  if (!isMailerConfigured()) {
+    throw new HttpError(503, "Password reset email service is not configured.");
+  }
 
   const user = await getUserByEmail(email);
   if (user) {
@@ -114,7 +126,9 @@ const confirmPasswordResetController = async (req, res) => {
   }
 
   const user = await consumePasswordResetToken(token);
-  await resetPassword(user._id.toString(), password);
+  const userId = user._id.toString();
+  await resetPassword(userId, password);
+  clearUserSessions(userId);
 
   return res.status(200).json({
     ok: true,

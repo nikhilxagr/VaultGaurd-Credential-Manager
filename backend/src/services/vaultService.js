@@ -263,6 +263,22 @@ const lockSession = (token) => {
   return sessions.delete(token);
 };
 
+const clearUserSessions = (userId) => {
+  let cleared = 0;
+
+  for (const [token, session] of sessions.entries()) {
+    if (session.userId === userId) {
+      if (Buffer.isBuffer(session.vaultKey)) {
+        session.vaultKey.fill(0);
+      }
+      sessions.delete(token);
+      cleared += 1;
+    }
+  }
+
+  return cleared;
+};
+
 const getVaultStatus = async (userId, token) => {
   cleanupExpiredSessions();
   const initialized = await isVaultInitialized(userId);
@@ -297,6 +313,7 @@ module.exports = {
   unlockVault,
   getSession,
   lockSession,
+  clearUserSessions,
   getVaultStatus,
   getVaultKdfParams,
 };

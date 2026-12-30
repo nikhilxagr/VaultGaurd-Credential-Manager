@@ -71,8 +71,22 @@ const config = {
   ),
   ARGON2_PARALLELISM: toPositiveInt(process.env.ARGON2_PARALLELISM, 1),
   SESSION_TTL_MINUTES: toInt(process.env.SESSION_TTL_MINUTES, 30),
-  RATE_LIMIT_WINDOW_MS: toInt(process.env.RATE_LIMIT_WINDOW_MS, 10 * 60 * 1000),
-  RATE_LIMIT_MAX_REQUESTS: toInt(process.env.RATE_LIMIT_MAX_REQUESTS, 200),
+  RATE_LIMIT_WINDOW_MS: toPositiveInt(
+    process.env.RATE_LIMIT_WINDOW_MS,
+    10 * 60 * 1000,
+  ),
+  RATE_LIMIT_MAX_REQUESTS: toPositiveInt(
+    process.env.RATE_LIMIT_MAX_REQUESTS,
+    200,
+  ),
+  AUTH_RATE_LIMIT_WINDOW_MS: toPositiveInt(
+    process.env.AUTH_RATE_LIMIT_WINDOW_MS,
+    10 * 60 * 1000,
+  ),
+  AUTH_RATE_LIMIT_MAX_REQUESTS: toPositiveInt(
+    process.env.AUTH_RATE_LIMIT_MAX_REQUESTS,
+    15,
+  ),
 };
 
 if (

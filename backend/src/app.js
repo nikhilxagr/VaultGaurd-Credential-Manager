@@ -2,15 +2,18 @@ const express = require("express");
 const cors = require("cors");
 const helmet = require("helmet");
 const morgan = require("morgan");
-const rateLimit = require("express-rate-limit");
 const config = require("./config/env");
 const accountRoutes = require("./routes/accountRoutes");
 const authRoutes = require("./routes/authRoutes");
 const credentialRoutes = require("./routes/credentialRoutes");
+const { apiRateLimiter } = require("./middlewares/rateLimiters");
 const { notFoundHandler } = require("./middlewares/notFound");
 const { errorHandler } = require("./middlewares/errorHandler");
+const { HttpError } = require("./utils/httpError");
 
 const app = express();
+
+app.set("trust proxy", 1);
 
 const isAllowedOrigin = (origin) => {
   if (!origin) {
@@ -39,7 +42,7 @@ app.use(
         return callback(null, true);
       }
 
-      return callback(new Error("Origin not allowed by CORS policy."));
+      return callback(new HttpError(403, "Origin not allowed by CORS policy."));
     },
     credentials: true,
   }),
@@ -47,14 +50,7 @@ app.use(
 app.use(express.json({ limit: "1mb" }));
 app.use(morgan(config.NODE_ENV === "production" ? "combined" : "dev"));
 
-const limiter = rateLimit({
-  windowMs: config.RATE_LIMIT_WINDOW_MS,
-  max: config.RATE_LIMIT_MAX_REQUESTS,
-  standardHeaders: true,
-  legacyHeaders: false,
-});
-
-app.use("/api", limiter);
+app.use("/api", apiRateLimiter);
 
 app.get("/api/health", (req, res) => {
   res.status(200).json({

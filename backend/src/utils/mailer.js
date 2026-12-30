@@ -2,8 +2,17 @@ const nodemailer = require("nodemailer");
 const config = require("../config/env");
 const { HttpError } = require("./httpError");
 
+const isMailerConfigured = () => {
+  return Boolean(
+    config.SMTP_HOST &&
+      config.SMTP_USER &&
+      config.SMTP_PASS &&
+      config.SMTP_FROM,
+  );
+};
+
 const getTransporter = () => {
-  if (!config.SMTP_HOST || !config.SMTP_USER || !config.SMTP_PASS || !config.SMTP_FROM) {
+  if (!isMailerConfigured()) {
     throw new HttpError(500, "SMTP is not configured.");
   }
 
@@ -30,5 +39,6 @@ const sendPasswordResetEmail = async ({ to, resetUrl }) => {
 };
 
 module.exports = {
+  isMailerConfigured,
   sendPasswordResetEmail,
 };

@@ -32,6 +32,9 @@ const verifyAccountPassword = async (hash, password) => {
   return argon2.verify(hash, password);
 };
 
+const getUserTokenVersion = (doc) =>
+  typeof doc?.tokenVersion === "number" ? doc.tokenVersion : 0;
+
 const toPublicUser = (doc) => {
   return {
     id: doc._id.toString(),
@@ -71,13 +74,17 @@ const createUser = async ({ email, password }) => {
   const doc = {
     email: normalizedEmail,
     passwordHash,
+    tokenVersion: 0,
     createdAt: now,
     updatedAt: now,
     lastLoginAt: null,
   };
 
   const result = await getUsersCollection().insertOne(doc);
-  return toPublicUser({ ...doc, _id: result.insertedId });
+  return {
+    user: toPublicUser({ ...doc, _id: result.insertedId }),
+    tokenVersion: 0,
+  };
 };
 
 const authenticateUser = async ({ email, password }) => {
@@ -103,7 +110,21 @@ const authenticateUser = async ({ email, password }) => {
     },
   );
 
-  return toPublicUser(user);
+  return {
+    user: toPublicUser(user),
+    tokenVersion: getUserTokenVersion(user),
+  };
+};
+
+const revokeUserSessions = async (userId) => {
+  const objectId = toObjectId(userId);
+  await getUsersCollection().updateOne(
+    { _id: objectId },
+    {
+      $inc: { tokenVersion: 1 },
+      $set: { updatedAt: new Date() },
+    },
+  );
 };
 
 const createPasswordResetToken = async (userId) => {
@@ -153,6 +174,9 @@ const resetPassword = async (userId, newPassword) => {
         passwordHash,
         updatedAt: new Date(),
       },
+      $inc: {
+        tokenVersion: 1,
+      },
       $unset: {
         resetTokenHash: "",
         resetTokenExpiresAt: "",
@@ -167,6 +191,7 @@ module.exports = {
   getUserById,
   createUser,
   authenticateUser,
+  revokeUserSessions,
   createPasswordResetToken,
   consumePasswordResetToken,
   resetPassword,

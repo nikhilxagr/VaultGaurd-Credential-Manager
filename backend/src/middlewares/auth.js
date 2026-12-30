@@ -36,6 +36,13 @@ const requireUserAuth = async (req, res, next) => {
       return next(new HttpError(401, "Account not found."));
     }
 
+    const tokenVersion = typeof payload.tv === "number" ? payload.tv : 0;
+    const currentVersion =
+      typeof user.tokenVersion === "number" ? user.tokenVersion : 0;
+    if (tokenVersion !== currentVersion) {
+      return next(new HttpError(401, "Session has been revoked."));
+    }
+
     req.user = {
       id: user._id.toString(),
       email: user.email,

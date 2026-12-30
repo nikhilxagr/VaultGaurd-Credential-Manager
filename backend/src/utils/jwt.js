@@ -1,11 +1,12 @@
 const jwt = require("jsonwebtoken");
 const config = require("../config/env");
 
-const signAccessToken = (user) => {
+const signAccessToken = (user, tokenVersion = 0) => {
   return jwt.sign(
     {
       sub: user.id,
       email: user.email,
+      tv: tokenVersion,
     },
     config.JWT_SECRET,
     {

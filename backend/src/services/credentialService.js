@@ -14,18 +14,16 @@ const getCollection = () => getDb().collection(CREDENTIAL_COLLECTION);
 
 const ensureCredentialIndexes = async () => {
   const collection = getCollection();
-  await collection.createIndex({ userId: 1, updatedAt: -1 });
-  await collection.createIndex({ userId: 1, hostIndex: 1 });
-  await collection.createIndex({ userId: 1, registrableDomainIndex: 1 });
-  await collection.createIndex({ site: 1 });
-  await collection.createIndex({ host: 1 });
-  await collection.createIndex({ registrableDomain: 1 });
-  await collection.createIndex({ hostIndex: 1 });
-  await collection.createIndex({ registrableDomainIndex: 1 });
-  await collection.createIndex({ username: 1 });
-  await collection.createIndex({ tags: 1 });
-  await collection.createIndex({ favorite: 1, updatedAt: -1 });
-  await collection.createIndex({ updatedAt: -1 });
+  await Promise.all([
+    collection.createIndex({ userId: 1, updatedAt: -1 }),
+    collection.createIndex({ userId: 1, hostIndex: 1 }),
+    collection.createIndex({ userId: 1, registrableDomainIndex: 1 }),
+    collection.createIndex({ userId: 1, host: 1 }),
+    collection.createIndex({ userId: 1, registrableDomain: 1 }),
+    collection.createIndex({ userId: 1, favorite: 1, updatedAt: -1 }),
+    collection.createIndex({ userId: 1, category: 1 }),
+    collection.createIndex({ userId: 1, tags: 1 }),
+  ]);
 };
 
 const toPublicCredential = (doc) => {
@@ -50,7 +48,6 @@ const toExtensionCredential = (doc) => {
     id: doc._id.toString(),
     site: doc.site,
     username: doc.username,
-    encryptedPassword: doc.encryptedPassword,
     category: doc.category || "General",
     favorite: Boolean(doc.favorite),
     host: doc.host || "",
