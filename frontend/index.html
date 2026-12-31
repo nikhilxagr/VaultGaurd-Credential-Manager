@@ -30,6 +30,31 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap" rel="stylesheet" />
   <title>VaultGuard Credential Manager</title>
+  <script>
+    (() => {
+      try {
+        const stored = localStorage.getItem("vaultguard_theme");
+        const prefersDark =
+          window.matchMedia &&
+          window.matchMedia("(prefers-color-scheme: dark)").matches;
+        const theme =
+          stored === "dark" || stored === "light"
+            ? stored
+            : prefersDark
+              ? "dark"
+              : "light";
+        const root = document.documentElement;
+        root.classList.toggle("dark", theme === "dark");
+        root.style.colorScheme = theme;
+        const meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) {
+          meta.setAttribute("content", theme === "dark" ? "#161513" : "#f7f4ee");
+        }
+      } catch {
+        // Ignore storage errors during pre-paint bootstrap.
+      }
+    })();
+  </script>
   <script type="application/ld+json">
       {
         "@context": "https://schema.org",
