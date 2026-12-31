@@ -1,33 +1,38 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ToastContainer, toast } from "react-toastify";
-import "react-toastify/dist/ReactToastify.css";
-import { api } from "../lib/api";
-import { estimateStrength, generateStrongPassword } from "../utils/password";
-
-const TOKEN_KEY = "vault_session_token";
-const ACCOUNT_TOKEN_KEY = "account_access_token";
-const ACCOUNT_EMAIL_KEY = "account_email";
-const LEGACY_IMPORT_KEY = "legacy_import_done_v1";
-const SECRET_REVEAL_TTL_MS = 30_000;
-const IDLE_LOCK_MS = 30 * 60 * 1000;
-
-const initialFormState = {
-  site: "",
-  username: "",
-  password: "",
-  notes: "",
-  tags: "",
-  category: "General",
-  favorite: false,
-};
-
-const formatApiError = (error, fallback) => {
-  if (Array.isArray(error?.details) && error.details.length > 0) {
-    return error.details.join(" ");
-  }
-
-  return error?.message || fallback;
-};
+import { useState } from "react";
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  Check,
+  Copy,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  Filter,
+  FolderKanban,
+  KeyRound,
+  Lock,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Search,
+  ShieldCheck,
+  Star,
+  Trash2,
+  X,
+} from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { cn } from "@/lib/utils";
+import { generateStrongPassword } from "@/utils/password";
 
 const isSafeHttpUrl = (value) => {
   try {
@@ -38,1542 +43,1429 @@ const isSafeHttpUrl = (value) => {
   }
 };
 
-const getLegacyImportKey = (email) =>
-  email ? `${LEGACY_IMPORT_KEY}:${email.toLowerCase()}` : LEGACY_IMPORT_KEY;
-
-const normalizeLegacyEntry = (entry) => {
-  const site = typeof entry.site === "string" ? entry.site.trim() : "";
-  const username =
-    typeof entry.username === "string" ? entry.username.trim() : "";
-  const password =
-    typeof entry.password === "string" ? entry.password.trim() : "";
-
-  if (!site || !username || !password) {
-    return null;
+const formatDisplayHost = (site) => {
+  if (!site) return "unknown";
+  try {
+    const url =
+      site.startsWith("http://") || site.startsWith("https://")
+        ? new URL(site)
+        : new URL(`https://${site}`);
+    return url.hostname.replace(/^www\./, "");
+  } catch {
+    return site;
   }
-
-  return {
-    site,
-    username,
-    password,
-    notes: "",
-    tags: [],
-    category: "General",
-    favorite: false,
-  };
 };
 
-const Manager = () => {
-  const [isBooting, setIsBooting] = useState(true);
-  const [isInitialized, setIsInitialized] = useState(false);
-  const [isUnlocked, setIsUnlocked] = useState(false);
-  const [token, setToken] = useState("");
-  const [accountToken, setAccountToken] = useState("");
-  const [accountEmail, setAccountEmail] = useState("");
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
-  const [authMode, setAuthMode] = useState("login");
-  const [authForm, setAuthForm] = useState({
-    email: "",
-    password: "",
-    confirmPassword: "",
+const formatShortDate = (value) => {
+  if (!value) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  return date.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
   });
-  const [resetForm, setResetForm] = useState({
-    email: "",
-    token: "",
-    password: "",
-    confirmPassword: "",
-  });
+};
 
-  const [setupForm, setSetupForm] = useState({
-    masterPassword: "",
-    confirmMasterPassword: "",
-  });
-  const [unlockPassword, setUnlockPassword] = useState("");
+function SortHeaderButton({ label, field, sortBy, sortOrder, onSort }) {
+  const active = sortBy === field;
+  const Icon = !active
+    ? ArrowUpDown
+    : sortOrder === "asc"
+      ? ArrowUp
+      : ArrowDown;
 
-  const [credentials, setCredentials] = useState([]);
-  const [isLoadingCredentials, setIsLoadingCredentials] = useState(false);
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [editingId, setEditingId] = useState(null);
-  const [form, setForm] = useState(initialFormState);
-  const [showFormPassword, setShowFormPassword] = useState(false);
-  const [revealedSecrets, setRevealedSecrets] = useState({});
-  const [legacyDismissed, setLegacyDismissed] = useState(false);
-
-  const [search, setSearch] = useState("");
-  const [favoriteOnly, setFavoriteOnly] = useState(false);
-  const [categoryFilter, setCategoryFilter] = useState("All");
-
-  const secretTimersRef = useRef(new Map());
-  const lastActivityRef = useRef(0);
-
-  const clearSecretTimers = useCallback(() => {
-    for (const timerId of secretTimersRef.current.values()) {
-      clearTimeout(timerId);
-    }
-    secretTimersRef.current.clear();
-  }, []);
-
-  const hideSecret = useCallback((id) => {
-    const existingTimer = secretTimersRef.current.get(id);
-    if (existingTimer) {
-      clearTimeout(existingTimer);
-      secretTimersRef.current.delete(id);
-    }
-
-    setRevealedSecrets((current) => {
-      if (!(id in current)) {
-        return current;
-      }
-      const next = { ...current };
-      delete next[id];
-      return next;
-    });
-  }, []);
-
-  const strength = useMemo(
-    () => estimateStrength(form.password),
-    [form.password],
+  return (
+    <button
+      type="button"
+      onClick={() => onSort(field)}
+      className={cn(
+        "inline-flex items-center gap-1.5 text-xs font-medium transition-colors hover:text-foreground",
+        active ? "text-foreground" : "text-muted-foreground",
+      )}
+    >
+      <span>{label}</span>
+      <Icon className="h-3.5 w-3.5" strokeWidth={1.5} />
+    </button>
   );
+}
 
-  const categoryOptions = useMemo(() => {
-    const categories = new Set(
-      credentials.map((item) => item.category || "General"),
-    );
-    return [
-      "All",
-      ...Array.from(categories).sort((a, b) => a.localeCompare(b)),
-    ];
-  }, [credentials]);
+const Manager = ({ app }) => {
+  const [showAuthPassword, setShowAuthPassword] = useState(false);
+  const [showUnlockPassword, setShowUnlockPassword] = useState(false);
+  const [copiedKey, setCopiedKey] = useState("");
 
-  const stats = useMemo(() => {
-    const total = credentials.length;
-    const favorites = credentials.filter((item) => item.favorite).length;
-    const categories = new Set(
-      credentials.map((item) => item.category || "General"),
-    ).size;
+  const {
+    isBooting,
+    isAuthenticated,
+    isInitialized,
+    isUnlocked,
+    accountEmail,
+    authMode,
+    authForm,
+    resetForm,
+    setupForm,
+    unlockPassword,
+    credentials,
+    filteredCredentials,
+    categoryOptions,
+    stats,
+    strength,
+    legacyImportNeeded,
+    isLoadingCredentials,
+    isSubmitting,
+    editingId,
+    isEditorOpen,
+    form,
+    showFormPassword,
+    revealedSecrets,
+    search,
+    favoriteOnly,
+    categoryFilter,
+    sortBy,
+    sortOrder,
+    searchInputRef,
+    siteInputRef,
+    setAuthMode,
+    setAuthForm,
+    setResetForm,
+    setSetupForm,
+    setUnlockPassword,
+    setForm,
+    setShowFormPassword,
+    setSearch,
+    setFavoriteOnly,
+    setCategoryFilter,
+    setIsEditorOpen,
+    openLanding,
+    openNewCredential,
+    closeEditor,
+    resetCredentialForm,
+    resetFilters,
+    toggleSort,
+    handleSetupSubmit,
+    handleSignupSubmit,
+    handleLoginSubmit,
+    handleLogout,
+    handlePasswordResetRequest,
+    handlePasswordResetConfirm,
+    handleUnlockSubmit,
+    handleLock,
+    handleSubmitCredential,
+    handleEdit,
+    handleDelete,
+    toggleSecret,
+    copyText,
+    copySecret,
+    importLegacy,
+    dismissLegacyImport,
+  } = app;
 
-    return { total, favorites, categories };
-  }, [credentials]);
-
-  const filteredCredentials = useMemo(() => {
-    const query = search.trim().toLowerCase();
-
-    return credentials.filter((item) => {
-      if (favoriteOnly && !item.favorite) {
-        return false;
-      }
-
-      const itemCategory = item.category || "General";
-      if (categoryFilter !== "All" && itemCategory !== categoryFilter) {
-        return false;
-      }
-
-      if (!query) {
-        return true;
-      }
-
-      const tagMatch = Array.isArray(item.tags)
-        ? item.tags.some((tag) => tag.toLowerCase().includes(query))
-        : false;
-
-      return (
-        item.site.toLowerCase().includes(query) ||
-        item.username.toLowerCase().includes(query) ||
-        (item.notes || "").toLowerCase().includes(query) ||
-        itemCategory.toLowerCase().includes(query) ||
-        tagMatch
-      );
-    });
-  }, [credentials, search, categoryFilter, favoriteOnly]);
-
-  const legacyImportNeeded = useMemo(() => {
-    if (!isUnlocked || legacyDismissed) {
-      return false;
-    }
-
-    const scopedKey = getLegacyImportKey(accountEmail);
-    if (
-      localStorage.getItem(scopedKey) === "true" ||
-      localStorage.getItem(LEGACY_IMPORT_KEY) === "true"
-    ) {
-      return false;
-    }
-
-    const raw = localStorage.getItem("passwords");
-    if (!raw) {
-      return false;
-    }
-
-    try {
-      const parsed = JSON.parse(raw);
-      return Array.isArray(parsed) && parsed.length > 0;
-    } catch {
-      return false;
-    }
-  }, [isUnlocked, legacyDismissed, accountEmail]);
-
-  const clearSession = useCallback(() => {
-    clearSecretTimers();
-    localStorage.removeItem(TOKEN_KEY);
-    setToken("");
-    setIsUnlocked(false);
-    setCredentials([]);
-    setRevealedSecrets({});
-  }, [clearSecretTimers]);
-
-  const clearAccount = useCallback(() => {
-    localStorage.removeItem(ACCOUNT_TOKEN_KEY);
-    localStorage.removeItem(ACCOUNT_EMAIL_KEY);
-    setAccountToken("");
-    setAccountEmail("");
-    setIsAuthenticated(false);
-    setIsInitialized(false);
-    setLegacyDismissed(false);
-    setAuthMode("login");
-    setAuthForm({ email: "", password: "", confirmPassword: "" });
-    setResetForm({
-      email: "",
-      token: "",
-      password: "",
-      confirmPassword: "",
-    });
-    clearSession();
-  }, [clearSession]);
-
-  const fetchCredentials = useCallback(
-    async (accessToken, vaultToken) => {
-      if (!accessToken || !vaultToken) {
-        return;
-      }
-
-      setIsLoadingCredentials(true);
-      try {
-        const response = await api.credentials.list(accessToken, vaultToken);
-        setCredentials(response.data || []);
-      } catch (error) {
-        if (error.status === 401) {
-          clearSession();
-        }
-        toast.error(formatApiError(error, "Failed to load credentials"));
-      } finally {
-        setIsLoadingCredentials(false);
-      }
-    },
-    [clearSession],
-  );
-
-  const handleLock = useCallback(async () => {
-    try {
-      if (token && accountToken) {
-        await api.auth.lock(accountToken, token);
-      }
-    } catch {
-      // Clear local session even if remote lock fails.
-    } finally {
-      clearSession();
-      toast.info("Vault locked");
-    }
-  }, [token, accountToken, clearSession]);
-
-  useEffect(() => {
-    const initialize = async () => {
-      const storedAccountToken = localStorage.getItem(ACCOUNT_TOKEN_KEY) || "";
-      const storedVaultToken = localStorage.getItem(TOKEN_KEY) || "";
-
-      try {
-        if (!storedAccountToken) {
-          setIsBooting(false);
-          return;
-        }
-
-        const meResponse = await api.account.me(storedAccountToken);
-        const user = meResponse.data?.user;
-
-        setAccountToken(storedAccountToken);
-        setAccountEmail(
-          user?.email || localStorage.getItem(ACCOUNT_EMAIL_KEY) || "",
-        );
-        setIsAuthenticated(true);
-
-        const statusResponse = await api.auth.status(
-          storedAccountToken,
-          storedVaultToken || undefined,
-        );
-        const status = statusResponse.data;
-        setIsInitialized(Boolean(status.initialized));
-
-        if (status.initialized && storedVaultToken && status.unlocked) {
-          setToken(storedVaultToken);
-          setIsUnlocked(true);
-          lastActivityRef.current = Date.now();
-          await fetchCredentials(storedAccountToken, storedVaultToken);
-        } else {
-          clearSession();
-        }
-      } catch (error) {
-        clearAccount();
-        toast.error(formatApiError(error, "Failed to bootstrap account"));
-      } finally {
-        setIsBooting(false);
-      }
-    };
-
-    initialize();
-  }, [fetchCredentials, clearSession, clearAccount]);
-
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const tokenParam = params.get("token");
-    if (tokenParam) {
-      setResetForm((current) => ({
-        ...current,
-        token: tokenParam,
-      }));
-      setAuthMode("reset-confirm");
-    }
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      clearSecretTimers();
-    };
-  }, [clearSecretTimers]);
-
-  useEffect(() => {
-    if (!isUnlocked) {
-      return undefined;
-    }
-
-    lastActivityRef.current = Date.now();
-
-    const markActive = () => {
-      lastActivityRef.current = Date.now();
-    };
-
-    window.addEventListener("pointerdown", markActive, { passive: true });
-    window.addEventListener("keydown", markActive, { passive: true });
-
-    const intervalId = window.setInterval(() => {
-      if (Date.now() - lastActivityRef.current >= IDLE_LOCK_MS) {
-        handleLock();
-      }
-    }, 60_000);
-
-    return () => {
-      window.removeEventListener("pointerdown", markActive);
-      window.removeEventListener("keydown", markActive);
-      window.clearInterval(intervalId);
-    };
-  }, [isUnlocked, handleLock]);
-
-  const handleSetupSubmit = async (event) => {
-    event.preventDefault();
-    setIsSubmitting(true);
-
-    try {
-      await api.auth.setup(accountToken, setupForm);
-      const unlockResponse = await api.auth.unlock(accountToken, {
-        masterPassword: setupForm.masterPassword,
-      });
-      const newToken = unlockResponse.data.token;
-
-      localStorage.setItem(TOKEN_KEY, newToken);
-      setToken(newToken);
-      setIsInitialized(true);
-      setIsUnlocked(true);
-      lastActivityRef.current = Date.now();
-      setSetupForm({ masterPassword: "", confirmMasterPassword: "" });
-      toast.success("Vault created and unlocked");
-      await fetchCredentials(accountToken, newToken);
-    } catch (error) {
-      toast.error(formatApiError(error, "Failed to create vault"));
-    } finally {
-      setIsSubmitting(false);
-    }
+  const markCopied = (key) => {
+    setCopiedKey(key);
+    window.setTimeout(() => {
+      setCopiedKey((current) => (current === key ? "" : current));
+    }, 1400);
   };
 
-  const handleSignupSubmit = async (event) => {
-    event.preventDefault();
-    setIsSubmitting(true);
-
-    try {
-      const response = await api.account.signup(authForm);
-      const { token: newToken, user } = response.data;
-
-      localStorage.setItem(ACCOUNT_TOKEN_KEY, newToken);
-      localStorage.setItem(ACCOUNT_EMAIL_KEY, user.email);
-      setAccountToken(newToken);
-      setAccountEmail(user.email);
-      setIsAuthenticated(true);
-      setAuthForm({ email: "", password: "", confirmPassword: "" });
-      clearSession();
-
-      const statusResponse = await api.auth.status(newToken, undefined);
-      setIsInitialized(Boolean(statusResponse.data?.initialized));
-      toast.success("Account created");
-    } catch (error) {
-      toast.error(formatApiError(error, "Failed to create account"));
-    } finally {
-      setIsSubmitting(false);
-    }
+  const handleCopyField = async (text, label, key) => {
+    await copyText(text, label);
+    markCopied(key);
   };
 
-  const handleLoginSubmit = async (event) => {
-    event.preventDefault();
-    setIsSubmitting(true);
-
-    try {
-      const response = await api.account.login({
-        email: authForm.email,
-        password: authForm.password,
-      });
-      const { token: newToken, user } = response.data;
-
-      localStorage.setItem(ACCOUNT_TOKEN_KEY, newToken);
-      localStorage.setItem(ACCOUNT_EMAIL_KEY, user.email);
-      setAccountToken(newToken);
-      setAccountEmail(user.email);
-      setIsAuthenticated(true);
-      setAuthForm({ email: "", password: "", confirmPassword: "" });
-      clearSession();
-
-      const statusResponse = await api.auth.status(newToken, undefined);
-      setIsInitialized(Boolean(statusResponse.data?.initialized));
-      toast.success("Signed in");
-    } catch (error) {
-      toast.error(formatApiError(error, "Failed to sign in"));
-    } finally {
-      setIsSubmitting(false);
-    }
+  const handleCopyPassword = async (id) => {
+    await copySecret(id);
+    markCopied(`pw-${id}`);
   };
 
-  const handleLogout = async () => {
-    try {
-      if (accountToken) {
-        await api.account.logout(accountToken);
-      }
-    } catch {
-      // Clear local state even if API logout fails.
-    } finally {
-      clearAccount();
-      toast.info("Signed out");
-    }
-  };
+  const hasActiveFilters =
+    Boolean(search.trim()) || categoryFilter !== "All" || favoriteOnly;
 
-  const handlePasswordResetRequest = async (event) => {
-    event.preventDefault();
-    setIsSubmitting(true);
-
-    try {
-      await api.account.requestPasswordReset({ email: resetForm.email });
-      toast.success("If that email exists, a reset link was sent");
-      setAuthMode("login");
-    } catch (error) {
-      toast.error(formatApiError(error, "Failed to request reset link"));
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  const handlePasswordResetConfirm = async (event) => {
-    event.preventDefault();
-    setIsSubmitting(true);
-
-    try {
-      await api.account.confirmPasswordReset({
-        token: resetForm.token,
-        password: resetForm.password,
-        confirmPassword: resetForm.confirmPassword,
-      });
-      setResetForm({
-        email: "",
-        token: "",
-        password: "",
-        confirmPassword: "",
-      });
-      if (window.location.search) {
-        window.history.replaceState({}, document.title, window.location.pathname);
-      }
-      setAuthMode("login");
-      toast.success("Password updated");
-    } catch (error) {
-      toast.error(formatApiError(error, "Failed to reset password"));
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  const handleUnlockSubmit = async (event) => {
-    event.preventDefault();
-    setIsSubmitting(true);
-
-    try {
-      const response = await api.auth.unlock(accountToken, {
-        masterPassword: unlockPassword,
-      });
-      const newToken = response.data.token;
-
-      localStorage.setItem(TOKEN_KEY, newToken);
-      setToken(newToken);
-      setIsUnlocked(true);
-      lastActivityRef.current = Date.now();
-      setUnlockPassword("");
-      toast.success("Vault unlocked");
-      await fetchCredentials(accountToken, newToken);
-    } catch (error) {
-      toast.error(formatApiError(error, "Failed to unlock vault"));
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  const resetCredentialForm = () => {
-    setEditingId(null);
-    setForm(initialFormState);
-    setShowFormPassword(false);
-  };
-
-  const handleSubmitCredential = async (event) => {
-    event.preventDefault();
-
-    const payload = {
-      site: form.site.trim(),
-      username: form.username.trim(),
-      notes: form.notes.trim(),
-      category: form.category.trim() || "General",
-      tags: form.tags
-        .split(",")
-        .map((tag) => tag.trim())
-        .filter(Boolean),
-      favorite: form.favorite,
-    };
-
-    if (form.password.trim()) {
-      payload.password = form.password.trim();
-    }
-
-    if (!editingId && !payload.password) {
-      toast.error("Password is required when creating a credential");
-      return;
-    }
-
-    setIsSubmitting(true);
-    try {
-      if (editingId) {
-        await api.credentials.update(accountToken, token, editingId, payload);
-        toast.success("Credential updated");
-      } else {
-        await api.credentials.create(accountToken, token, payload);
-        toast.success("Credential saved");
-      }
-
-      resetCredentialForm();
-      await fetchCredentials(accountToken, token);
-    } catch (error) {
-      toast.error(formatApiError(error, "Failed to save credential"));
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  const handleEdit = (item) => {
-    setEditingId(item.id);
-    setForm({
-      site: item.site,
-      username: item.username,
-      password: "",
-      notes: item.notes || "",
-      tags: Array.isArray(item.tags) ? item.tags.join(", ") : "",
-      category: item.category || "General",
-      favorite: Boolean(item.favorite),
-    });
-    document.getElementById("vault-editor")?.scrollIntoView({
-      behavior: "smooth",
-      block: "start",
-    });
-  };
-
-  const handleDelete = async (id) => {
-    const shouldDelete = window.confirm("Delete this credential permanently?");
-    if (!shouldDelete) {
-      return;
-    }
-
-    try {
-      await api.credentials.delete(accountToken, token, id);
-      hideSecret(id);
-      toast.success("Credential deleted");
-      await fetchCredentials(accountToken, token);
-    } catch (error) {
-      toast.error(formatApiError(error, "Failed to delete credential"));
-    }
-  };
-
-  const toggleSecret = async (id) => {
-    if (revealedSecrets[id]) {
-      hideSecret(id);
-      return;
-    }
-
-    try {
-      const response = await api.credentials.secret(accountToken, token, id);
-      setRevealedSecrets((current) => ({
-        ...current,
-        [id]: response.data.password,
-      }));
-
-      const existingTimer = secretTimersRef.current.get(id);
-      if (existingTimer) {
-        clearTimeout(existingTimer);
-      }
-      const timerId = window.setTimeout(() => {
-        hideSecret(id);
-      }, SECRET_REVEAL_TTL_MS);
-      secretTimersRef.current.set(id, timerId);
-
-      api.credentials.touch(accountToken, token, id).catch(() => {
-        // Metadata update should not interrupt secret reveal.
-      });
-    } catch (error) {
-      toast.error(formatApiError(error, "Failed to reveal password"));
-    }
-  };
-
-  const copyText = async (text, label) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      toast.success(`${label} copied`);
-    } catch {
-      toast.error("Copy failed");
-    }
-  };
-
-  const dismissLegacyImport = () => {
-    localStorage.setItem(getLegacyImportKey(accountEmail), "true");
-    setLegacyDismissed(true);
-  };
-
-  const importLegacy = async () => {
-    const raw = localStorage.getItem("passwords");
-    if (!raw) {
-      toast.info("No local legacy passwords found");
-      return;
-    }
-
-    try {
-      const parsed = JSON.parse(raw);
-      const normalized = Array.isArray(parsed)
-        ? parsed.map(normalizeLegacyEntry).filter(Boolean)
-        : [];
-
-      if (normalized.length === 0) {
-        toast.info("No valid legacy entries found");
-        return;
-      }
-
-      const response = await api.credentials.importLegacy(
-        accountToken,
-        token,
-        normalized,
-      );
-      localStorage.setItem(getLegacyImportKey(accountEmail), "true");
-      setLegacyDismissed(true);
-      toast.success(`Imported ${response.data.importedCount} legacy entries`);
-      await fetchCredentials(accountToken, token);
-    } catch (error) {
-      toast.error(formatApiError(error, "Failed to import legacy credentials"));
-    }
-  };
+  const editorVisible =
+    isEditorOpen ||
+    Boolean(editingId) ||
+    (!isLoadingCredentials && credentials.length === 0);
 
   const renderAccountLogin = () => (
-    <section className="vault-panel">
-      <h2 className="vault-title">Sign in to VaultGuard</h2>
-      <p className="vault-subtitle">
-        Access your personal encrypted credential store
-      </p>
-      <form onSubmit={handleLoginSubmit} className="vault-form">
-        <label>
-          Email address
-          <input
-            type="email"
-            value={authForm.email}
-            onChange={(event) =>
-              setAuthForm((current) => ({
-                ...current,
-                email: event.target.value,
-              }))
-            }
-            required
-            placeholder="you@example.com"
-          />
-        </label>
-        <label>
-          Password
-          <input
-            type="password"
-            value={authForm.password}
-            onChange={(event) =>
-              setAuthForm((current) => ({
-                ...current,
-                password: event.target.value,
-              }))
-            }
-            required
-            minLength={8}
-            placeholder="Enter password"
-          />
-        </label>
-        <button type="submit" className="btn-primary" disabled={isSubmitting}>
-          {isSubmitting ? "Signing in" : "Sign in"}
-        </button>
-        <div className="form-actions">
-          <button
-            type="button"
-            className="btn-link"
-            onClick={() => setAuthMode("signup")}
-          >
-            Create an account
-          </button>
-          <button
-            type="button"
-            className="btn-link"
-            onClick={() => setAuthMode("reset-request")}
-          >
-            Forgot password
-          </button>
-        </div>
-      </form>
-    </section>
+    <div className="mx-auto max-w-md pt-6 view-enter">
+      <Card className="shadow-[var(--shadow-md)]">
+        <CardHeader className="space-y-2 pb-4">
+          <Badge variant="outline" className="w-fit">
+            Account sign in
+          </Badge>
+          <CardTitle className="text-2xl">Sign in to VaultGuard</CardTitle>
+          <CardDescription>
+            Access your personal encrypted credential store
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <form onSubmit={handleLoginSubmit} className="space-y-4">
+            <label className="grid gap-1.5 text-sm font-medium text-secondary-foreground">
+              Email address
+              <Input
+                type="email"
+                value={authForm.email}
+                onChange={(event) =>
+                  setAuthForm((current) => ({
+                    ...current,
+                    email: event.target.value,
+                  }))
+                }
+                required
+                placeholder="you@example.com"
+              />
+            </label>
+
+            <label className="grid gap-1.5 text-sm font-medium text-secondary-foreground">
+              Password
+              <div className="relative">
+                <Input
+                  type={showAuthPassword ? "text" : "password"}
+                  value={authForm.password}
+                  onChange={(event) =>
+                    setAuthForm((current) => ({
+                      ...current,
+                      password: event.target.value,
+                    }))
+                  }
+                  required
+                  minLength={8}
+                  placeholder="Enter password"
+                  className="pr-10"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowAuthPassword((prev) => !prev)}
+                  aria-label={showAuthPassword ? "Hide password" : "Show password"}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                >
+                  {showAuthPassword ? (
+                    <EyeOff className="h-4 w-4" strokeWidth={1.5} />
+                  ) : (
+                    <Eye className="h-4 w-4" strokeWidth={1.5} />
+                  )}
+                </button>
+              </div>
+            </label>
+
+            <Button type="submit" className="w-full" disabled={isSubmitting}>
+              {isSubmitting ? "Signing in" : "Sign in"}
+            </Button>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
+              <button
+                type="button"
+                className="text-primary underline-offset-4 hover:underline"
+                onClick={() => setAuthMode("signup")}
+              >
+                Create an account
+              </button>
+              <button
+                type="button"
+                className="text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                onClick={() => setAuthMode("reset-request")}
+              >
+                Forgot password
+              </button>
+            </div>
+          </form>
+        </CardContent>
+      </Card>
+    </div>
   );
 
   const renderAccountSignup = () => (
-    <section className="vault-panel">
-      <h2 className="vault-title">Create account</h2>
-      <p className="vault-subtitle">
-        Register an account to isolate and encrypt your personal vault
-      </p>
-      <form onSubmit={handleSignupSubmit} className="vault-form">
-        <label>
-          Email address
-          <input
-            type="email"
-            value={authForm.email}
-            onChange={(event) =>
-              setAuthForm((current) => ({
-                ...current,
-                email: event.target.value,
-              }))
-            }
-            required
-            placeholder="you@example.com"
-          />
-        </label>
-        <label>
-          Password
-          <input
-            type="password"
-            value={authForm.password}
-            onChange={(event) =>
-              setAuthForm((current) => ({
-                ...current,
-                password: event.target.value,
-              }))
-            }
-            required
-            minLength={8}
-            placeholder="At least 8 characters"
-          />
-        </label>
-        <label>
-          Confirm password
-          <input
-            type="password"
-            value={authForm.confirmPassword}
-            onChange={(event) =>
-              setAuthForm((current) => ({
-                ...current,
-                confirmPassword: event.target.value,
-              }))
-            }
-            required
-            minLength={8}
-            placeholder="Repeat password"
-          />
-        </label>
-        <button type="submit" className="btn-primary" disabled={isSubmitting}>
-          {isSubmitting ? "Creating account" : "Create account"}
-        </button>
-        <div className="form-actions">
-          <button
-            type="button"
-            className="btn-link"
-            onClick={() => setAuthMode("login")}
-          >
-            Back to sign in
-          </button>
-        </div>
-      </form>
-    </section>
+    <div className="mx-auto max-w-md pt-6 view-enter">
+      <Card className="shadow-[var(--shadow-md)]">
+        <CardHeader className="space-y-2 pb-4">
+          <Badge variant="outline" className="w-fit">
+            New account
+          </Badge>
+          <CardTitle className="text-2xl">Create account</CardTitle>
+          <CardDescription>
+            Register an account to isolate and encrypt your personal vault
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <form onSubmit={handleSignupSubmit} className="space-y-4">
+            <label className="grid gap-1.5 text-sm font-medium text-secondary-foreground">
+              Email address
+              <Input
+                type="email"
+                value={authForm.email}
+                onChange={(event) =>
+                  setAuthForm((current) => ({
+                    ...current,
+                    email: event.target.value,
+                  }))
+                }
+                required
+                placeholder="you@example.com"
+              />
+            </label>
+
+            <label className="grid gap-1.5 text-sm font-medium text-secondary-foreground">
+              Password
+              <Input
+                type="password"
+                value={authForm.password}
+                onChange={(event) =>
+                  setAuthForm((current) => ({
+                    ...current,
+                    password: event.target.value,
+                  }))
+                }
+                required
+                minLength={8}
+                placeholder="At least 8 characters"
+              />
+            </label>
+
+            <label className="grid gap-1.5 text-sm font-medium text-secondary-foreground">
+              Confirm password
+              <Input
+                type="password"
+                value={authForm.confirmPassword}
+                onChange={(event) =>
+                  setAuthForm((current) => ({
+                    ...current,
+                    confirmPassword: event.target.value,
+                  }))
+                }
+                required
+                minLength={8}
+                placeholder="Repeat password"
+              />
+            </label>
+
+            <Button type="submit" className="w-full" disabled={isSubmitting}>
+              {isSubmitting ? "Creating account" : "Create account"}
+            </Button>
+
+            <div className="flex items-center justify-between pt-1 text-xs">
+              <button
+                type="button"
+                className="text-primary underline-offset-4 hover:underline"
+                onClick={() => setAuthMode("login")}
+              >
+                Already have an account
+              </button>
+              <button
+                type="button"
+                className="text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                onClick={() => openLanding()}
+              >
+                Back to overview
+              </button>
+            </div>
+          </form>
+        </CardContent>
+      </Card>
+    </div>
   );
 
   const renderPasswordResetRequest = () => (
-    <section className="vault-panel">
-      <h2 className="vault-title">Reset account password</h2>
-      <p className="vault-subtitle">
-        Enter your account email to receive a reset link
-      </p>
-      <form onSubmit={handlePasswordResetRequest} className="vault-form">
-        <label>
-          Email address
-          <input
-            type="email"
-            value={resetForm.email}
-            onChange={(event) =>
-              setResetForm((current) => ({
-                ...current,
-                email: event.target.value,
-              }))
-            }
-            required
-            placeholder="you@example.com"
-          />
-        </label>
-        <button type="submit" className="btn-primary" disabled={isSubmitting}>
-          {isSubmitting ? "Sending link" : "Send reset link"}
-        </button>
-        <div className="form-actions">
-          <button
-            type="button"
-            className="btn-link"
-            onClick={() => setAuthMode("login")}
-          >
-            Back to sign in
-          </button>
-        </div>
-      </form>
-    </section>
+    <div className="mx-auto max-w-md pt-6 view-enter">
+      <Card className="shadow-[var(--shadow-md)]">
+        <CardHeader className="space-y-2 pb-4">
+          <Badge variant="outline" className="w-fit">
+            Account recovery
+          </Badge>
+          <CardTitle className="text-2xl">Reset account password</CardTitle>
+          <CardDescription>
+            Enter your account email to receive a reset link
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <form onSubmit={handlePasswordResetRequest} className="space-y-4">
+            <label className="grid gap-1.5 text-sm font-medium text-secondary-foreground">
+              Email address
+              <Input
+                type="email"
+                value={resetForm.email}
+                onChange={(event) =>
+                  setResetForm((current) => ({
+                    ...current,
+                    email: event.target.value,
+                  }))
+                }
+                required
+                placeholder="you@example.com"
+              />
+            </label>
+
+            <Button type="submit" className="w-full" disabled={isSubmitting}>
+              {isSubmitting ? "Sending link" : "Send reset link"}
+            </Button>
+
+            <div className="pt-1 text-xs">
+              <button
+                type="button"
+                className="text-primary underline-offset-4 hover:underline"
+                onClick={() => setAuthMode("login")}
+              >
+                Back to sign in
+              </button>
+            </div>
+          </form>
+        </CardContent>
+      </Card>
+    </div>
   );
 
   const renderPasswordResetConfirm = () => (
-    <section className="vault-panel">
-      <h2 className="vault-title">Set a new password</h2>
-      <p className="vault-subtitle">
-        Enter your reset token and choose a new account password
-      </p>
-      <form onSubmit={handlePasswordResetConfirm} className="vault-form">
-        <label>
-          Reset token
-          <input
-            type="text"
-            value={resetForm.token}
-            onChange={(event) =>
-              setResetForm((current) => ({
-                ...current,
-                token: event.target.value,
-              }))
-            }
-            required
-            placeholder="Paste token from email"
-          />
-        </label>
-        <label>
-          New password
-          <input
-            type="password"
-            value={resetForm.password}
-            onChange={(event) =>
-              setResetForm((current) => ({
-                ...current,
-                password: event.target.value,
-              }))
-            }
-            required
-            minLength={8}
-            placeholder="At least 8 characters"
-          />
-        </label>
-        <label>
-          Confirm new password
-          <input
-            type="password"
-            value={resetForm.confirmPassword}
-            onChange={(event) =>
-              setResetForm((current) => ({
-                ...current,
-                confirmPassword: event.target.value,
-              }))
-            }
-            required
-            minLength={8}
-            placeholder="Repeat password"
-          />
-        </label>
-        <button type="submit" className="btn-primary" disabled={isSubmitting}>
-          {isSubmitting ? "Updating password" : "Update password"}
-        </button>
-        <div className="form-actions">
-          <button
-            type="button"
-            className="btn-link"
-            onClick={() => setAuthMode("login")}
-          >
-            Back to sign in
-          </button>
-        </div>
-      </form>
-    </section>
+    <div className="mx-auto max-w-md pt-6 view-enter">
+      <Card className="shadow-[var(--shadow-md)]">
+        <CardHeader className="space-y-2 pb-4">
+          <Badge variant="outline" className="w-fit">
+            Confirm reset
+          </Badge>
+          <CardTitle className="text-2xl">Set a new password</CardTitle>
+          <CardDescription>
+            Enter your reset token and choose a new account password
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <form onSubmit={handlePasswordResetConfirm} className="space-y-4">
+            <label className="grid gap-1.5 text-sm font-medium text-secondary-foreground">
+              Reset token
+              <Input
+                type="text"
+                value={resetForm.token}
+                onChange={(event) =>
+                  setResetForm((current) => ({
+                    ...current,
+                    token: event.target.value,
+                  }))
+                }
+                required
+                placeholder="Paste token from email"
+              />
+            </label>
+
+            <label className="grid gap-1.5 text-sm font-medium text-secondary-foreground">
+              New password
+              <Input
+                type="password"
+                value={resetForm.password}
+                onChange={(event) =>
+                  setResetForm((current) => ({
+                    ...current,
+                    password: event.target.value,
+                  }))
+                }
+                required
+                minLength={8}
+                placeholder="At least 8 characters"
+              />
+            </label>
+
+            <label className="grid gap-1.5 text-sm font-medium text-secondary-foreground">
+              Confirm new password
+              <Input
+                type="password"
+                value={resetForm.confirmPassword}
+                onChange={(event) =>
+                  setResetForm((current) => ({
+                    ...current,
+                    confirmPassword: event.target.value,
+                  }))
+                }
+                required
+                minLength={8}
+                placeholder="Repeat password"
+              />
+            </label>
+
+            <Button type="submit" className="w-full" disabled={isSubmitting}>
+              {isSubmitting ? "Updating password" : "Update password"}
+            </Button>
+
+            <div className="pt-1 text-xs">
+              <button
+                type="button"
+                className="text-primary underline-offset-4 hover:underline"
+                onClick={() => setAuthMode("login")}
+              >
+                Back to sign in
+              </button>
+            </div>
+          </form>
+        </CardContent>
+      </Card>
+    </div>
   );
 
   const renderAccountGate = () => {
-    if (authMode === "signup") {
-      return renderAccountSignup();
-    }
-
-    if (authMode === "reset-request") {
-      return renderPasswordResetRequest();
-    }
-
-    if (authMode === "reset-confirm") {
-      return renderPasswordResetConfirm();
-    }
-
+    if (authMode === "signup") return renderAccountSignup();
+    if (authMode === "reset-request") return renderPasswordResetRequest();
+    if (authMode === "reset-confirm") return renderPasswordResetConfirm();
     return renderAccountLogin();
   };
 
   const renderVaultSetup = () => (
-    <section className="vault-panel">
-      <h2 className="vault-title">Create vault master password</h2>
-      <p className="vault-subtitle">
-        Set a strong master password to encrypt and unlock your credentials
-      </p>
-      <form onSubmit={handleSetupSubmit} className="vault-form">
-        <label>
-          Master password
-          <input
-            type="password"
-            value={setupForm.masterPassword}
-            onChange={(event) =>
-              setSetupForm((current) => ({
-                ...current,
-                masterPassword: event.target.value,
-              }))
-            }
-            required
-            minLength={8}
-            placeholder="At least 8 characters"
-          />
-        </label>
+    <div className="mx-auto max-w-md pt-6 view-enter">
+      <Card className="shadow-[var(--shadow-md)]">
+        <CardHeader className="space-y-2 pb-4">
+          <Badge variant="outline" className="w-fit">
+            Master key initialization
+          </Badge>
+          <CardTitle className="text-2xl">Create vault master password</CardTitle>
+          <CardDescription>
+            Set a strong master password to encrypt and unlock your credentials
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <form onSubmit={handleSetupSubmit} className="space-y-4">
+            <label className="grid gap-1.5 text-sm font-medium text-secondary-foreground">
+              Master password
+              <Input
+                type="password"
+                value={setupForm.masterPassword}
+                onChange={(event) =>
+                  setSetupForm((current) => ({
+                    ...current,
+                    masterPassword: event.target.value,
+                  }))
+                }
+                required
+                minLength={8}
+                placeholder="At least 8 characters"
+              />
+            </label>
 
-        <label>
-          Confirm master password
-          <input
-            type="password"
-            value={setupForm.confirmMasterPassword}
-            onChange={(event) =>
-              setSetupForm((current) => ({
-                ...current,
-                confirmMasterPassword: event.target.value,
-              }))
-            }
-            required
-            minLength={8}
-            placeholder="Repeat master password"
-          />
-        </label>
+            <label className="grid gap-1.5 text-sm font-medium text-secondary-foreground">
+              Confirm master password
+              <Input
+                type="password"
+                value={setupForm.confirmMasterPassword}
+                onChange={(event) =>
+                  setSetupForm((current) => ({
+                    ...current,
+                    confirmMasterPassword: event.target.value,
+                  }))
+                }
+                required
+                minLength={8}
+                placeholder="Repeat master password"
+              />
+            </label>
 
-        <button type="submit" className="btn-primary" disabled={isSubmitting}>
-          {isSubmitting ? "Creating vault" : "Create vault"}
-        </button>
-      </form>
-    </section>
+            <Button type="submit" className="w-full" disabled={isSubmitting}>
+              {isSubmitting ? "Creating vault" : "Create vault"}
+            </Button>
+          </form>
+        </CardContent>
+      </Card>
+    </div>
   );
 
   const renderVaultUnlock = () => (
-    <section className="vault-panel">
-      <h2 className="vault-title">Unlock vault</h2>
-      <p className="vault-subtitle">
-        Enter your master password to decrypt credentials
-      </p>
-      <form onSubmit={handleUnlockSubmit} className="vault-form">
-        <label>
-          Master password
-          <input
-            type="password"
-            value={unlockPassword}
-            onChange={(event) => setUnlockPassword(event.target.value)}
-            required
-            minLength={8}
-            placeholder="Enter master password"
-          />
-        </label>
+    <div className="mx-auto max-w-md pt-6 view-enter">
+      <Card className="shadow-[var(--shadow-md)]">
+        <CardHeader className="space-y-2 pb-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <Badge variant="secondary">
+              <Lock className="h-3 w-3" strokeWidth={1.75} />
+              Vault locked
+            </Badge>
+            {accountEmail && (
+              <span className="truncate font-mono text-xs text-muted-foreground">
+                {accountEmail}
+              </span>
+            )}
+          </div>
+          <CardTitle className="text-2xl">Unlock vault</CardTitle>
+          <CardDescription>
+            Enter your master password to decrypt credentials
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <form onSubmit={handleUnlockSubmit} className="space-y-4">
+            <label className="grid gap-1.5 text-sm font-medium text-secondary-foreground">
+              Master password
+              <div className="relative">
+                <Input
+                  type={showUnlockPassword ? "text" : "password"}
+                  value={unlockPassword}
+                  onChange={(event) => setUnlockPassword(event.target.value)}
+                  required
+                  minLength={8}
+                  placeholder="Enter master password"
+                  className="pr-10"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowUnlockPassword((prev) => !prev)}
+                  aria-label={
+                    showUnlockPassword
+                      ? "Hide master password"
+                      : "Show master password"
+                  }
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                >
+                  {showUnlockPassword ? (
+                    <EyeOff className="h-4 w-4" strokeWidth={1.5} />
+                  ) : (
+                    <Eye className="h-4 w-4" strokeWidth={1.5} />
+                  )}
+                </button>
+              </div>
+            </label>
 
-        <button type="submit" className="btn-primary" disabled={isSubmitting}>
-          {isSubmitting ? "Unlocking" : "Unlock vault"}
-        </button>
-      </form>
-    </section>
+            <Button type="submit" className="w-full" disabled={isSubmitting}>
+              {isSubmitting ? "Unlocking" : "Unlock vault"}
+            </Button>
+          </form>
+        </CardContent>
+      </Card>
+    </div>
   );
 
-  const renderSiteLabel = (site) => {
-    if (isSafeHttpUrl(site)) {
-      return (
-        <a href={site} target="_blank" rel="noreferrer">
-          {site}
-        </a>
-      );
-    }
+  const renderSiteCell = (item) => {
+    const hostLabel = formatDisplayHost(item.site);
+    const initial = hostLabel.charAt(0).toUpperCase() || "V";
+    const safeUrl = isSafeHttpUrl(item.site);
 
-    return <span>{site}</span>;
+    return (
+      <div className="flex items-start gap-3">
+        <span
+          aria-hidden="true"
+          className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-secondary font-display text-xs font-semibold text-secondary-foreground"
+        >
+          {initial}
+        </span>
+
+        <div className="min-w-0 flex-1 space-y-0.5">
+          <div className="flex items-center gap-1.5">
+            {safeUrl ? (
+              <a
+                href={item.site}
+                target="_blank"
+                rel="noreferrer"
+                title={item.site}
+                className="inline-flex items-center gap-1 truncate font-medium text-foreground transition-colors hover:text-primary"
+              >
+                <span className="truncate">{hostLabel}</span>
+                <ExternalLink
+                  className="h-3 w-3 shrink-0 text-muted-foreground"
+                  strokeWidth={1.5}
+                />
+              </a>
+            ) : (
+              <span className="truncate font-medium text-foreground">
+                {item.site}
+              </span>
+            )}
+
+            <button
+              type="button"
+              onClick={() =>
+                handleCopyField(item.site, "Site URL", `site-${item.id}`)
+              }
+              title="Copy site URL"
+              aria-label={`Copy URL for ${hostLabel}`}
+              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+            >
+              {copiedKey === `site-${item.id}` ? (
+                <Check className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} />
+              ) : (
+                <Copy className="h-3.5 w-3.5" strokeWidth={1.5} />
+              )}
+            </button>
+          </div>
+
+          {item.notes && (
+            <p
+              title={item.notes}
+              className="m-0 truncate text-xs text-muted-foreground"
+            >
+              {item.notes}
+            </p>
+          )}
+        </div>
+      </div>
+    );
   };
 
   if (isBooting) {
     return (
-      <div className="vault-panel">
-        <h2 className="vault-title">Loading vault</h2>
+      <div className="mx-auto max-w-md pt-10 view-enter">
+        <Card className="p-8">
+          <CardTitle className="text-xl">Loading vault</CardTitle>
+          <CardDescription className="mt-1.5">
+            Verifying active account session
+          </CardDescription>
+        </Card>
       </div>
     );
   }
 
   if (!isAuthenticated) {
-    return (
-      <>
-        <ToastContainer position="top-right" autoClose={2800} theme="light" />
-        {renderAccountGate()}
-      </>
-    );
+    return renderAccountGate();
   }
 
   if (!isInitialized) {
-    return (
-      <>
-        <ToastContainer position="top-right" autoClose={2800} theme="light" />
-        {renderVaultSetup()}
-      </>
-    );
+    return renderVaultSetup();
   }
 
   if (!isUnlocked) {
-    return (
-      <>
-        <ToastContainer position="top-right" autoClose={2800} theme="light" />
-        {renderVaultUnlock()}
-      </>
-    );
+    return renderVaultUnlock();
   }
 
   return (
-    <>
-      <ToastContainer position="top-right" autoClose={2800} theme="light" />
-
-      <section className="manager-shell">
-        <header className="manager-header">
-          <div>
-            <p className="eyebrow">Credential ledger</p>
-            <h2>Password Vault</h2>
+    <div className="space-y-6 pb-8 view-enter">
+      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant="success">
+              <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.75} />
+              Vault unlocked
+            </Badge>
             {accountEmail && (
-              <p className="manager-subtitle">{accountEmail}</p>
+              <span className="font-mono text-xs text-muted-foreground">
+                {accountEmail}
+              </span>
             )}
           </div>
-
-          <div className="manager-actions">
-            <button
-              type="button"
-              className="btn-primary btn-compact"
-              onClick={() =>
-                document.getElementById("vault-editor")?.scrollIntoView({
-                  behavior: "smooth",
-                  block: "start",
-                })
-              }
-            >
-              Add credential
-            </button>
-            <button onClick={handleLock} className="btn-ghost btn-compact" type="button">
-              Lock vault
-            </button>
-            <button onClick={handleLogout} className="btn-ghost btn-compact" type="button">
-              Sign out
-            </button>
-          </div>
-        </header>
-
-        <div className="stats-grid">
-          <article className="stat-card">
-            <h3>Total credentials</h3>
-            <p>{stats.total}</p>
-          </article>
-          <article className="stat-card">
-            <h3>Favorites</h3>
-            <p>{stats.favorites}</p>
-          </article>
-          <article className="stat-card">
-            <h3>Categories</h3>
-            <p>{stats.categories}</p>
-          </article>
+          <h1 className="font-display text-3xl font-medium tracking-[-0.015em] text-foreground">
+            Password Vault
+          </h1>
         </div>
 
-        {legacyImportNeeded && (
-          <div className="legacy-callout">
-            <div>
-              <strong>Legacy local passwords detected</strong>
-              <p>
-                Import entries stored in browser localStorage into this encrypted vault
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            size="sm"
+            onClick={() => {
+              if (editorVisible && !editingId) {
+                setIsEditorOpen(false);
+              } else {
+                openNewCredential();
+              }
+            }}
+          >
+            {editorVisible && !editingId ? (
+              <>
+                <X className="h-4 w-4" strokeWidth={1.5} />
+                Close form
+              </>
+            ) : (
+              <>
+                <Plus className="h-4 w-4" strokeWidth={1.5} />
+                Add credential
+              </>
+            )}
+          </Button>
+          <Button onClick={handleLock} variant="outline" size="sm" type="button">
+            <Lock className="h-3.5 w-3.5" strokeWidth={1.5} />
+            Lock vault
+          </Button>
+          <Button onClick={handleLogout} variant="ghost" size="sm" type="button">
+            Sign out
+          </Button>
+        </div>
+      </div>
+
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <Card className="p-5">
+          <div className="flex items-center justify-between text-muted-foreground">
+            <span className="text-xs font-medium">Stored logins</span>
+            <KeyRound className="h-4 w-4" strokeWidth={1.5} />
+          </div>
+          <p className="mt-2 font-display text-3xl font-medium text-foreground tabular-nums">
+            {stats.total}
+          </p>
+        </Card>
+
+        <Card className="p-5">
+          <div className="flex items-center justify-between text-muted-foreground">
+            <span className="text-xs font-medium">Favorites</span>
+            <Star className="h-4 w-4" strokeWidth={1.5} />
+          </div>
+          <p className="mt-2 font-display text-3xl font-medium text-foreground tabular-nums">
+            {stats.favorites}
+          </p>
+        </Card>
+
+        <Card className="p-5">
+          <div className="flex items-center justify-between text-muted-foreground">
+            <span className="text-xs font-medium">Categories</span>
+            <FolderKanban className="h-4 w-4" strokeWidth={1.5} />
+          </div>
+          <p className="mt-2 font-display text-3xl font-medium text-foreground tabular-nums">
+            {stats.categories}
+          </p>
+        </Card>
+
+        <Card className="p-5">
+          <div className="flex items-center justify-between text-muted-foreground">
+            <span className="text-xs font-medium">Showing</span>
+            <Filter className="h-4 w-4" strokeWidth={1.5} />
+          </div>
+          <p className="mt-2 font-display text-3xl font-medium text-foreground tabular-nums">
+            {filteredCredentials.length}
+          </p>
+        </Card>
+      </div>
+
+      {legacyImportNeeded && (
+        <Card className="bg-secondary/50 p-5">
+          <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+            <div className="space-y-1">
+              <p className="font-display text-base font-medium text-foreground">
+                Legacy local passwords detected
+              </p>
+              <p className="text-sm text-muted-foreground">
+                Import entries stored in browser localStorage into this encrypted
+                vault
               </p>
             </div>
-            <div className="legacy-actions">
-              <button
-                type="button"
-                className="btn-primary btn-compact"
-                onClick={importLegacy}
-              >
+            <div className="flex flex-wrap items-center gap-2">
+              <Button type="button" size="sm" onClick={importLegacy}>
                 Import legacy data
-              </button>
-              <button
+              </Button>
+              <Button
                 type="button"
-                className="btn-ghost btn-compact"
+                variant="outline"
+                size="sm"
                 onClick={dismissLegacyImport}
               >
                 Dismiss
-              </button>
+              </Button>
             </div>
           </div>
+        </Card>
+      )}
+
+      <div
+        className={cn(
+          "grid transition-[grid-template-rows,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]",
+          editorVisible
+            ? "grid-rows-[1fr] opacity-100"
+            : "pointer-events-none grid-rows-[0fr] opacity-0",
         )}
-
-        <div className="workspace-grid">
-          <section id="vault-editor" className="editor-card">
-            <div className="card-head">
-              <h3>{editingId ? "Edit credential" : "New credential"}</h3>
-              {editingId && (
-                <button
-                  type="button"
-                  className="btn-link"
-                  onClick={resetCredentialForm}
-                >
-                  Cancel edit
-                </button>
-              )}
-            </div>
-
-            <form onSubmit={handleSubmitCredential} className="credential-form">
-              <label>
-                Website URL
-                <input
-                  type="text"
-                  value={form.site}
-                  onChange={(event) =>
-                    setForm((current) => ({
-                      ...current,
-                      site: event.target.value,
-                    }))
-                  }
-                  placeholder="example.com"
-                  required
-                />
-              </label>
-
-              <label>
-                Username or email
-                <input
-                  type="text"
-                  value={form.username}
-                  onChange={(event) =>
-                    setForm((current) => ({
-                      ...current,
-                      username: event.target.value,
-                    }))
-                  }
-                  placeholder="user@company.com"
-                  minLength={3}
-                  required
-                />
-              </label>
-
-              <label>
-                Password {editingId ? "(optional)" : ""}
-                <div className="password-row">
-                  <input
-                    type={showFormPassword ? "text" : "password"}
-                    value={form.password}
-                    onChange={(event) =>
-                      setForm((current) => ({
-                        ...current,
-                        password: event.target.value,
-                      }))
-                    }
-                    placeholder={
-                      editingId ? "Leave blank to keep" : "At least 6 characters"
-                    }
-                    minLength={editingId ? undefined : 6}
-                    required={!editingId}
-                  />
-                  <button
-                    type="button"
-                    className="btn-inline"
-                    onClick={() => setShowFormPassword((current) => !current)}
-                  >
-                    {showFormPassword ? "Hide" : "Show"}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-inline"
-                    onClick={() =>
-                      setForm((current) => ({
-                        ...current,
-                        password: generateStrongPassword(16),
-                      }))
-                    }
-                  >
-                    Generate
-                  </button>
-                </div>
-              </label>
-
-              <div className="strength-wrap">
-                <div className="strength-head">
-                  <span>Strength</span>
-                  <span className="strength-label">{strength.label}</span>
-                </div>
-                <div className="strength-bar">
-                  <div
-                    data-tone={strength.tone}
-                    style={{ width: `${strength.percent}%` }}
-                  />
-                </div>
-              </div>
-
-              <div className="two-col">
-                <label>
-                  Category
-                  <input
-                    type="text"
-                    value={form.category}
-                    onChange={(event) =>
-                      setForm((current) => ({
-                        ...current,
-                        category: event.target.value,
-                      }))
-                    }
-                    placeholder="General"
-                  />
-                </label>
-
-                <label>
-                  Tags
-                  <input
-                    type="text"
-                    value={form.tags}
-                    onChange={(event) =>
-                      setForm((current) => ({
-                        ...current,
-                        tags: event.target.value,
-                      }))
-                    }
-                    placeholder="work, finance"
-                  />
-                </label>
-              </div>
-
-              <label>
-                Notes
-                <textarea
-                  value={form.notes}
-                  onChange={(event) =>
-                    setForm((current) => ({
-                      ...current,
-                      notes: event.target.value,
-                    }))
-                  }
-                  placeholder="Optional notes"
-                  rows={3}
-                />
-              </label>
-
-              <label className="toggle-row">
-                <input
-                  type="checkbox"
-                  checked={form.favorite}
-                  onChange={(event) =>
-                    setForm((current) => ({
-                      ...current,
-                      favorite: event.target.checked,
-                    }))
-                  }
-                />
-                Mark as favorite
-              </label>
-
-              <div className="form-actions">
-                <button
-                  type="submit"
-                  className="btn-primary"
-                  disabled={isSubmitting}
-                >
-                  {isSubmitting
-                    ? "Saving"
-                    : editingId
-                      ? "Update credential"
-                      : "Save credential"}
-                </button>
-                <button
-                  type="button"
-                  className="btn-ghost"
-                  onClick={resetCredentialForm}
-                  disabled={isSubmitting}
-                >
-                  {editingId ? "Discard" : "Clear"}
-                </button>
-              </div>
-            </form>
-          </section>
-
-          <section className="list-card">
-            <div className="card-head card-head-list">
+      >
+        <div className="min-h-0 overflow-hidden">
+          <Card id="vault-editor" className="scroll-mt-24 shadow-[var(--shadow-sm)]">
+            <CardHeader className="flex flex-row items-center justify-between gap-4 border-b border-border bg-secondary/35 px-6 py-4">
               <div>
-                <h3>Credentials</h3>
-                <p className="card-subtitle">
-                  {filteredCredentials.length} of {credentials.length} entries
-                </p>
+                <CardTitle className="text-lg">
+                  {editingId ? "Edit credential" : "Add new credential"}
+                </CardTitle>
+                <CardDescription className="text-xs">
+                  {editingId
+                    ? "Leave password blank to keep the existing encrypted secret"
+                    : "Encrypted with AES-256-GCM before saving to MongoDB"}
+                </CardDescription>
               </div>
-              <button
+              <Button
                 type="button"
-                className="btn-ghost btn-compact"
-                onClick={() => {
-                  setSearch("");
-                  setCategoryFilter("All");
-                  setFavoriteOnly(false);
-                }}
+                variant="ghost"
+                size="sm"
+                onClick={closeEditor}
               >
-                Reset filters
-              </button>
-            </div>
+                <X className="h-4 w-4" strokeWidth={1.5} />
+                Cancel
+              </Button>
+            </CardHeader>
 
-            <div className="filters">
-              <input
+            <CardContent className="p-6">
+              <form onSubmit={handleSubmitCredential} className="space-y-4">
+                <div className="grid gap-4 md:grid-cols-2">
+                  <label className="grid gap-1.5 text-sm font-medium text-secondary-foreground">
+                    Website URL
+                    <Input
+                      ref={siteInputRef}
+                      type="text"
+                      value={form.site}
+                      onChange={(event) =>
+                        setForm((current) => ({
+                          ...current,
+                          site: event.target.value,
+                        }))
+                      }
+                      placeholder="https://github.com"
+                      required
+                    />
+                  </label>
+
+                  <label className="grid gap-1.5 text-sm font-medium text-secondary-foreground">
+                    Username or email
+                    <Input
+                      type="text"
+                      value={form.username}
+                      onChange={(event) =>
+                        setForm((current) => ({
+                          ...current,
+                          username: event.target.value,
+                        }))
+                      }
+                      placeholder="user@company.com"
+                      minLength={3}
+                      required
+                    />
+                  </label>
+                </div>
+
+                <div className="grid gap-4 md:grid-cols-2">
+                  <div className="space-y-2">
+                    <label className="grid gap-1.5 text-sm font-medium text-secondary-foreground">
+                      <span>
+                        Password {editingId ? "(optional)" : ""}
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <div className="relative flex-1">
+                          <Input
+                            type={showFormPassword ? "text" : "password"}
+                            value={form.password}
+                            onChange={(event) =>
+                              setForm((current) => ({
+                                ...current,
+                                password: event.target.value,
+                              }))
+                            }
+                            placeholder={
+                              editingId
+                                ? "Leave blank to keep current"
+                                : "At least 6 characters"
+                            }
+                            minLength={editingId ? undefined : 6}
+                            required={!editingId}
+                            className="pr-10 font-mono"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setShowFormPassword((current) => !current)
+                            }
+                            aria-label={
+                              showFormPassword ? "Hide password" : "Show password"
+                            }
+                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                          >
+                            {showFormPassword ? (
+                              <EyeOff className="h-4 w-4" strokeWidth={1.5} />
+                            ) : (
+                              <Eye className="h-4 w-4" strokeWidth={1.5} />
+                            )}
+                          </button>
+                        </div>
+
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          onClick={() =>
+                            setForm((current) => ({
+                              ...current,
+                              password: generateStrongPassword(16),
+                            }))
+                          }
+                        >
+                          <RefreshCw className="h-4 w-4" strokeWidth={1.5} />
+                          Generate
+                        </Button>
+                      </div>
+                    </label>
+
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-xs text-muted-foreground">
+                        <span>Strength</span>
+                        <span className="font-mono font-medium text-foreground">
+                          {strength.label}
+                        </span>
+                      </div>
+                      <div className="strength-bar">
+                        <div
+                          data-tone={strength.tone}
+                          style={{ width: `${strength.percent}%` }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <label className="grid gap-1.5 text-sm font-medium text-secondary-foreground">
+                      Category
+                      <Input
+                        type="text"
+                        value={form.category}
+                        onChange={(event) =>
+                          setForm((current) => ({
+                            ...current,
+                            category: event.target.value,
+                          }))
+                        }
+                        placeholder="General"
+                      />
+                    </label>
+
+                    <label className="grid gap-1.5 text-sm font-medium text-secondary-foreground">
+                      Tags (comma separated)
+                      <Input
+                        type="text"
+                        value={form.tags}
+                        onChange={(event) =>
+                          setForm((current) => ({
+                            ...current,
+                            tags: event.target.value,
+                          }))
+                        }
+                        placeholder="work, finance"
+                      />
+                    </label>
+
+                    <label className="grid gap-1.5 text-sm font-medium text-secondary-foreground sm:col-span-2">
+                      Notes
+                      <Input
+                        type="text"
+                        value={form.notes}
+                        onChange={(event) =>
+                          setForm((current) => ({
+                            ...current,
+                            notes: event.target.value,
+                          }))
+                        }
+                        placeholder="Optional recovery hint or workspace note"
+                      />
+                    </label>
+                  </div>
+                </div>
+
+                <div className="flex flex-col justify-between gap-4 border-t border-border pt-4 sm:flex-row sm:items-center">
+                  <label className="inline-flex cursor-pointer items-center gap-2 text-sm font-medium text-foreground">
+                    <input
+                      type="checkbox"
+                      checked={form.favorite}
+                      onChange={(event) =>
+                        setForm((current) => ({
+                          ...current,
+                          favorite: event.target.checked,
+                        }))
+                      }
+                      className="h-4 w-4 accent-[var(--brand)]"
+                    />
+                    Mark as favorite
+                  </label>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={resetCredentialForm}
+                      disabled={isSubmitting}
+                    >
+                      Clear fields
+                    </Button>
+                    <Button type="submit" disabled={isSubmitting}>
+                      {isSubmitting
+                        ? "Saving"
+                        : editingId
+                          ? "Update credential"
+                          : "Save credential"}
+                    </Button>
+                  </div>
+                </div>
+              </form>
+            </CardContent>
+          </Card>
+        </div>
+      </div>
+
+      <Card className="overflow-hidden shadow-[var(--shadow-sm)]">
+        <div className="flex flex-col justify-between gap-4 border-b border-border bg-secondary/30 p-5 lg:flex-row lg:items-center">
+          <div>
+            <h2 className="font-display text-lg font-medium text-foreground">
+              Stored credentials
+            </h2>
+            <p className="text-xs text-muted-foreground tabular-nums">
+              {filteredCredentials.length} of {credentials.length} entries
+            </p>
+          </div>
+
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+            <div className="relative min-w-[240px] flex-1 sm:w-72">
+              <Search
+                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+                strokeWidth={1.5}
+              />
+              <Input
+                ref={searchInputRef}
                 type="text"
                 placeholder="Search site, username, notes, tags"
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
+                className="pl-9"
               />
-
-              <select
-                value={categoryFilter}
-                onChange={(event) => setCategoryFilter(event.target.value)}
-              >
-                {categoryOptions.map((category) => (
-                  <option key={category} value={category}>
-                    {category}
-                  </option>
-                ))}
-              </select>
-
-              <label className="toggle-row compact">
-                <input
-                  type="checkbox"
-                  checked={favoriteOnly}
-                  onChange={(event) => setFavoriteOnly(event.target.checked)}
-                />
-                Favorites
-              </label>
             </div>
 
-            {isLoadingCredentials ? (
-              <p className="empty-hint">Loading credentials</p>
-            ) : filteredCredentials.length === 0 ? (
-              <p className="empty-hint">
-                No credentials match the current filters
-              </p>
-            ) : (
-              <>
-                <div className="table-wrap">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>Site</th>
-                        <th>Username</th>
-                        <th>Password</th>
-                        <th>Details</th>
-                        <th>Actions</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {filteredCredentials.map((item) => (
-                        <tr key={item.id}>
-                          <td>
-                            <div className="cell-primary">
-                              {renderSiteLabel(item.site)}
-                              <button
-                                type="button"
-                                className="btn-link"
-                                onClick={() => copyText(item.site, "Site")}
-                              >
-                                Copy
-                              </button>
-                            </div>
-                          </td>
-                          <td>
-                            <div className="cell-primary">
-                              <span>{item.username}</span>
-                              <button
-                                type="button"
-                                className="btn-link"
-                                onClick={() =>
-                                  copyText(item.username, "Username")
-                                }
-                              >
-                                Copy
-                              </button>
-                            </div>
-                          </td>
-                          <td>
-                            <div className="secret-cell">
-                              <span className="secret-pill">
-                                {revealedSecrets[item.id] || "••••••••"}
-                              </span>
-                              <button
-                                type="button"
-                                className="btn-link"
-                                onClick={() => toggleSecret(item.id)}
-                              >
-                                {revealedSecrets[item.id] ? "Hide" : "Reveal"}
-                              </button>
-                              {revealedSecrets[item.id] && (
-                                <button
-                                  type="button"
-                                  className="btn-link"
-                                  onClick={() =>
-                                    copyText(
-                                      revealedSecrets[item.id],
-                                      "Password",
-                                    )
-                                  }
-                                >
-                                  Copy
-                                </button>
-                              )}
-                            </div>
-                          </td>
-                          <td>
-                            <div className="meta-stack">
-                              <div className="meta-head">
-                                <span>{item.category || "General"}</span>
-                                {item.favorite && (
-                                  <span className="favorite-flag">Favorite</span>
-                                )}
-                              </div>
-                              {Array.isArray(item.tags) &&
-                                item.tags.length > 0 && (
-                                  <div className="tag-list">
-                                    {item.tags.map((tag) => (
-                                      <span key={tag} className="tag-chip">
-                                        {tag}
-                                      </span>
-                                    ))}
-                                  </div>
-                                )}
-                              {item.notes && (
-                                <p className="entry-notes">{item.notes}</p>
-                              )}
-                            </div>
-                          </td>
-                          <td>
-                            <div className="action-row">
-                              <button
-                                type="button"
-                                className="btn-chip"
-                                onClick={() => handleEdit(item)}
-                              >
-                                Edit
-                              </button>
-                              <button
-                                type="button"
-                                className="btn-chip danger"
-                                onClick={() => handleDelete(item.id)}
-                              >
-                                Delete
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+            <select
+              aria-label="Filter by category"
+              value={categoryFilter}
+              onChange={(event) => setCategoryFilter(event.target.value)}
+              className="h-10 rounded-md border border-input bg-card px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {categoryOptions.map((category) => (
+                <option key={category} value={category}>
+                  {category}
+                </option>
+              ))}
+            </select>
 
-                <div className="mobile-cards">
-                  {filteredCredentials.map((item) => (
-                    <article key={item.id}>
-                      <header>
-                        <div className="cell-primary">
-                          {renderSiteLabel(item.site)}
-                        </div>
-                        <span className="mobile-meta">
-                          {item.category || "General"}
-                          {item.favorite ? " · Favorite" : ""}
-                        </span>
-                      </header>
+            <Button
+              type="button"
+              variant={favoriteOnly ? "default" : "outline"}
+              size="default"
+              onClick={() => setFavoriteOnly((current) => !current)}
+              className="gap-1.5"
+            >
+              <Star
+                className={cn("h-4 w-4", favoriteOnly && "fill-current")}
+                strokeWidth={1.5}
+              />
+              Favorites
+            </Button>
 
-                      <p className="mobile-username">{item.username}</p>
-                      <p className="secret-pill">
-                        {revealedSecrets[item.id] || "••••••••"}
-                      </p>
+            {hasActiveFilters && (
+              <Button type="button" variant="ghost" onClick={resetFilters}>
+                Reset
+              </Button>
+            )}
+          </div>
+        </div>
 
-                      {Array.isArray(item.tags) && item.tags.length > 0 && (
-                        <div className="tag-list">
-                          {item.tags.map((tag) => (
-                            <span key={tag} className="tag-chip">
-                              {tag}
+        {isLoadingCredentials ? (
+          <div className="p-10 text-center text-sm text-muted-foreground">
+            Loading encrypted credentials
+          </div>
+        ) : filteredCredentials.length === 0 ? (
+          <div className="flex flex-col items-center justify-center gap-3 p-12 text-center">
+            <p className="font-display text-base font-medium text-foreground">
+              {credentials.length === 0
+                ? "Your vault is empty"
+                : "No credentials match the active filters"}
+            </p>
+            <p className="max-w-sm text-sm text-muted-foreground">
+              {credentials.length === 0
+                ? "Use the form above to save your first encrypted account login."
+                : "Clear or adjust your search query, category filter, or favorites toggle."}
+            </p>
+            {hasActiveFilters && (
+              <Button type="button" variant="outline" size="sm" onClick={resetFilters}>
+                Reset filters
+              </Button>
+            )}
+          </div>
+        ) : (
+          <>
+            <div className="hidden overflow-x-auto md:block">
+              <table className="w-full table-fixed border-collapse text-left text-sm">
+                <thead>
+                  <tr className="border-b border-border bg-background/70">
+                    <th className="w-[23%] px-5 py-3.5 font-medium">
+                      <SortHeaderButton
+                        label="Service / Site"
+                        field="site"
+                        sortBy={sortBy}
+                        sortOrder={sortOrder}
+                        onSort={toggleSort}
+                      />
+                    </th>
+                    <th className="w-[21%] px-4 py-3.5 font-medium">
+                      <SortHeaderButton
+                        label="Username"
+                        field="username"
+                        sortBy={sortBy}
+                        sortOrder={sortOrder}
+                        onSort={toggleSort}
+                      />
+                    </th>
+                    <th className="w-[22%] px-4 py-3.5 text-xs font-medium text-muted-foreground">
+                      Password
+                    </th>
+                    <th className="w-[15%] px-4 py-3.5 font-medium">
+                      <SortHeaderButton
+                        label="Category & Tags"
+                        field="category"
+                        sortBy={sortBy}
+                        sortOrder={sortOrder}
+                        onSort={toggleSort}
+                      />
+                    </th>
+                    <th className="w-[9%] px-3 py-3.5 font-medium">
+                      <SortHeaderButton
+                        label="Updated"
+                        field="updatedAt"
+                        sortBy={sortBy}
+                        sortOrder={sortOrder}
+                        onSort={toggleSort}
+                      />
+                    </th>
+                    <th className="w-[10%] px-5 py-3.5 text-right text-xs font-medium text-muted-foreground">
+                      Actions
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border/70">
+                  {filteredCredentials.map((item) => {
+                    const isRevealed = Boolean(revealedSecrets[item.id]);
+
+                    return (
+                      <tr
+                        key={item.id}
+                        className="transition-colors hover:bg-secondary/35"
+                      >
+                        <td className="px-5 py-3.5 align-middle">
+                          {renderSiteCell(item)}
+                        </td>
+
+                        <td className="px-4 py-3.5 align-middle">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              title={item.username}
+                              className="truncate font-mono text-xs text-foreground"
+                            >
+                              {item.username}
                             </span>
-                          ))}
-                        </div>
-                      )}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleCopyField(
+                                  item.username,
+                                  "Username",
+                                  `user-${item.id}`,
+                                )
+                              }
+                              title="Copy username"
+                              aria-label={`Copy username ${item.username}`}
+                              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                            >
+                              {copiedKey === `user-${item.id}` ? (
+                                <Check
+                                  className="h-3.5 w-3.5 text-primary"
+                                  strokeWidth={1.75}
+                                />
+                              ) : (
+                                <Copy className="h-3.5 w-3.5" strokeWidth={1.5} />
+                              )}
+                            </button>
+                          </div>
+                        </td>
 
-                      {item.notes && (
-                        <p className="entry-notes">{item.notes}</p>
-                      )}
+                        <td className="px-4 py-3.5 align-middle">
+                          <div className="flex items-center gap-1.5">
+                            <code className="max-w-[140px] truncate rounded-sm bg-secondary px-2 py-1 font-mono text-xs text-foreground">
+                              {isRevealed ? revealedSecrets[item.id] : "••••••••••••"}
+                            </code>
+                            <button
+                              type="button"
+                              onClick={() => toggleSecret(item.id)}
+                              title={isRevealed ? "Hide password" : "Reveal password"}
+                              aria-label={
+                                isRevealed ? "Hide password" : "Reveal password"
+                              }
+                              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                            >
+                              {isRevealed ? (
+                                <EyeOff className="h-3.5 w-3.5" strokeWidth={1.5} />
+                              ) : (
+                                <Eye className="h-3.5 w-3.5" strokeWidth={1.5} />
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleCopyPassword(item.id)}
+                              title="Copy password"
+                              aria-label="Copy password"
+                              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                            >
+                              {copiedKey === `pw-${item.id}` ? (
+                                <Check
+                                  className="h-3.5 w-3.5 text-primary"
+                                  strokeWidth={1.75}
+                                />
+                              ) : (
+                                <Copy className="h-3.5 w-3.5" strokeWidth={1.5} />
+                              )}
+                            </button>
+                          </div>
+                        </td>
 
-                      <div className="action-row">
-                        <button
+                        <td className="px-4 py-3.5 align-middle">
+                          <div className="space-y-1">
+                            <div className="flex items-center gap-1.5">
+                              <Badge variant="secondary" className="text-[11px]">
+                                {item.category || "General"}
+                              </Badge>
+                              {item.favorite && (
+                                <Star
+                                  aria-label="Favorite"
+                                  className="h-3.5 w-3.5 shrink-0 fill-current text-primary"
+                                  strokeWidth={1.5}
+                                />
+                              )}
+                            </div>
+                            {Array.isArray(item.tags) && item.tags.length > 0 && (
+                              <div className="flex flex-wrap gap-1">
+                                {item.tags.slice(0, 3).map((tag) => (
+                                  <span
+                                    key={tag}
+                                    className="rounded-sm bg-background px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground"
+                                  >
+                                    {tag}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        </td>
+
+                        <td className="px-3 py-3.5 align-middle font-mono text-xs text-muted-foreground tabular-nums">
+                          {formatShortDate(item.updatedAt || item.createdAt)}
+                        </td>
+
+                        <td className="px-5 py-3.5 align-middle text-right">
+                          <div className="inline-flex items-center justify-end gap-1">
+                            <button
+                              type="button"
+                              onClick={() => handleEdit(item)}
+                              title="Edit credential"
+                              aria-label={`Edit ${formatDisplayHost(item.site)}`}
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                            >
+                              <Pencil className="h-3.5 w-3.5" strokeWidth={1.5} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDelete(item.id)}
+                              title="Delete credential"
+                              aria-label={`Delete ${formatDisplayHost(item.site)}`}
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-destructive/15 hover:text-destructive"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" strokeWidth={1.5} />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="divide-y divide-border/70 md:hidden">
+              {filteredCredentials.map((item) => {
+                const isRevealed = Boolean(revealedSecrets[item.id]);
+
+                return (
+                  <article key={item.id} className="space-y-3 p-4">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0 flex-1">{renderSiteCell(item)}</div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {item.favorite && (
+                          <Star
+                            className="h-3.5 w-3.5 fill-current text-primary"
+                            strokeWidth={1.5}
+                          />
+                        )}
+                        <Badge variant="secondary" className="text-[11px]">
+                          {item.category || "General"}
+                        </Badge>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 rounded-md bg-secondary/45 px-3 py-2">
+                      <span className="truncate font-mono text-xs text-foreground">
+                        {item.username}
+                      </span>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 px-2 text-xs"
+                        onClick={() =>
+                          handleCopyField(
+                            item.username,
+                            "Username",
+                            `m-user-${item.id}`,
+                          )
+                        }
+                      >
+                        {copiedKey === `m-user-${item.id}` ? "Copied" : "Copy user"}
+                      </Button>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 rounded-md bg-secondary/45 px-3 py-2">
+                      <code className="truncate font-mono text-xs text-foreground">
+                        {isRevealed ? revealedSecrets[item.id] : "••••••••••••"}
+                      </code>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <Button
                           type="button"
-                          className="btn-chip"
+                          variant="ghost"
+                          size="sm"
+                          className="h-7 px-2 text-xs"
                           onClick={() => toggleSecret(item.id)}
                         >
-                          {revealedSecrets[item.id] ? "Hide" : "Reveal"}
-                        </button>
-                        {revealedSecrets[item.id] && (
-                          <button
-                            type="button"
-                            className="btn-chip"
-                            onClick={() =>
-                              copyText(revealedSecrets[item.id], "Password")
-                            }
-                          >
-                            Copy
-                          </button>
-                        )}
-                        <button
+                          {isRevealed ? "Hide" : "Reveal"}
+                        </Button>
+                        <Button
                           type="button"
-                          className="btn-chip"
+                          variant="ghost"
+                          size="sm"
+                          className="h-7 px-2 text-xs"
+                          onClick={() => handleCopyPassword(item.id)}
+                        >
+                          {copiedKey === `pw-${item.id}` ? "Copied" : "Copy"}
+                        </Button>
+                      </div>
+                    </div>
+
+                    {Array.isArray(item.tags) && item.tags.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {item.tags.map((tag) => (
+                          <span
+                            key={tag}
+                            className="rounded-sm bg-secondary px-2 py-0.5 font-mono text-[11px] text-secondary-foreground"
+                          >
+                            {tag}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-between pt-1">
+                      <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                        Updated {formatShortDate(item.updatedAt || item.createdAt)}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-8 text-xs"
                           onClick={() => handleEdit(item)}
                         >
                           Edit
-                        </button>
-                        <button
+                        </Button>
+                        <Button
                           type="button"
-                          className="btn-chip danger"
+                          variant="destructive"
+                          size="sm"
+                          className="h-8 text-xs"
                           onClick={() => handleDelete(item.id)}
                         >
                           Delete
-                        </button>
+                        </Button>
                       </div>
-                    </article>
-                  ))}
-                </div>
-              </>
-            )}
-          </section>
-        </div>
-      </section>
-    </>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          </>
+        )}
+      </Card>
+    </div>
   );
 };
 
