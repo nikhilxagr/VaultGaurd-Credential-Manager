@@ -1,0 +1,832 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VaultGuard Workflow Snapshot</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap"
+    rel="stylesheet"
+  />
+  <script>
+    (() => {
+      try {
+        const stored = localStorage.getItem("vaultguard_theme");
+        const prefersDark =
+          window.matchMedia &&
+          window.matchMedia("(prefers-color-scheme: dark)").matches;
+        const theme =
+          stored === "dark" || stored === "light"
+            ? stored
+            : prefersDark
+              ? "dark"
+              : "light";
+        document.documentElement.classList.toggle("dark", theme === "dark");
+      } catch {
+        // Ignore storage errors.
+      }
+    })();
+  </script>
+  <style>
+    :root {
+      --bg: #f7f4ee;
+      --surface: #ffffff;
+      --raised: #efe9df;
+      --ink: #1f1b16;
+      --ink-secondary: #5e554a;
+      --ink-muted: #7b7266;
+      --brand: #1f4f42;
+      --brand-hover: #173d33;
+      --brand-ink: #ffffff;
+      --brand-soft: rgba(31, 79, 66, 0.1);
+      --border: rgba(31, 27, 22, 0.12);
+      --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    html.dark {
+      --bg: #151412;
+      --surface: #1d1b18;
+      --raised: #272420;
+      --ink: #efe9de;
+      --ink-secondary: #b5aea2;
+      --ink-muted: #8e887e;
+      --brand: #40a586;
+      --brand-hover: #51b697;
+      --brand-ink: #0d1915;
+      --brand-soft: rgba(64, 165, 134, 0.16);
+      --border: rgba(239, 233, 222, 0.12);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background-color: var(--bg);
+      color: var(--ink);
+      font-family: "IBM Plex Sans", sans-serif;
+      font-size: 14px;
+      line-height: 1.5;
+      transition: background-color 450ms var(--ease), color 450ms var(--ease);
+    }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background-color: var(--surface);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .topbar-inner {
+      width: min(1160px, 94vw);
+      margin: 0 auto;
+      height: 64px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      text-decoration: none;
+      color: var(--ink);
+    }
+
+    .brand-mark {
+      width: 34px;
+      height: 34px;
+      border-radius: 8px;
+      background-color: var(--brand);
+      color: var(--brand-ink);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-family: "Space Grotesk", sans-serif;
+      font-weight: 600;
+      font-size: 13px;
+    }
+
+    .brand strong {
+      display: block;
+      font-family: "Space Grotesk", sans-serif;
+      font-size: 15px;
+      font-weight: 600;
+    }
+
+    .brand span {
+      display: block;
+      font-size: 12px;
+      color: var(--ink-muted);
+    }
+
+    .actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .btn {
+      height: 36px;
+      padding: 0 14px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background-color: var(--surface);
+      color: var(--ink);
+      font: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      cursor: pointer;
+      transition: background-color 160ms var(--ease), transform 140ms var(--ease);
+    }
+
+    .btn:hover {
+      background-color: var(--raised);
+    }
+
+    .btn:active {
+      transform: scale(0.98);
+    }
+
+    .btn-primary {
+      background-color: var(--brand);
+      color: var(--brand-ink);
+      border-color: transparent;
+    }
+
+    .btn-primary:hover {
+      background-color: var(--brand-hover);
+    }
+
+    .container {
+      width: min(1160px, 94vw);
+      margin: 36px auto 64px;
+    }
+
+    .intro {
+      text-align: center;
+      max-width: 720px;
+      margin: 0 auto 32px;
+    }
+
+    .pill {
+      display: inline-block;
+      padding: 5px 12px;
+      border-radius: 6px;
+      background-color: var(--raised);
+      color: var(--ink-secondary);
+      font-size: 12px;
+      font-weight: 500;
+    }
+
+    h1 {
+      margin: 16px 0 12px;
+      font-family: "Space Grotesk", sans-serif;
+      font-size: clamp(32px, 4vw, 48px);
+      font-weight: 500;
+      line-height: 1.08;
+      letter-spacing: -0.02em;
+    }
+
+    .intro p {
+      margin: 0;
+      font-size: 17px;
+      color: var(--ink-secondary);
+    }
+
+    .window {
+      border-radius: 16px;
+      border: 1px solid var(--border);
+      background-color: var(--surface);
+      overflow: hidden;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.08);
+    }
+
+    .window-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 16px;
+      background-color: var(--raised);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .dots {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 999px;
+      background-color: var(--ink-muted);
+      opacity: 0.45;
+    }
+
+    .url-box {
+      padding: 4px 12px;
+      border-radius: 6px;
+      background-color: var(--surface);
+      font-family: "IBM Plex Mono", monospace;
+      font-size: 12px;
+      color: var(--ink-secondary);
+    }
+
+    .tabs {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 8px;
+      padding: 14px 16px;
+      border-bottom: 1px solid var(--border);
+      background-color: var(--bg);
+    }
+
+    .tab {
+      text-align: left;
+      padding: 10px 12px;
+      border-radius: 8px;
+      border: 1px solid transparent;
+      background-color: transparent;
+      color: var(--ink-secondary);
+      cursor: pointer;
+      font: inherit;
+      transition: background-color 180ms var(--ease), color 180ms var(--ease);
+    }
+
+    .tab:hover {
+      background-color: var(--surface);
+      color: var(--ink);
+    }
+
+    .tab.active {
+      background-color: var(--surface);
+      color: var(--ink);
+      border-color: var(--border);
+    }
+
+    .tab small {
+      display: block;
+      font-family: "IBM Plex Mono", monospace;
+      font-size: 11px;
+      color: var(--brand);
+    }
+
+    .tab strong {
+      display: block;
+      margin-top: 2px;
+      font-family: "Space Grotesk", sans-serif;
+      font-size: 14px;
+      font-weight: 500;
+    }
+
+    .stage {
+      padding: 28px;
+      min-height: 390px;
+    }
+
+    .stage-panel {
+      display: none;
+      animation: fadeRise 320ms var(--ease) both;
+    }
+
+    .stage-panel.active {
+      display: block;
+    }
+
+    @keyframes fadeRise {
+      from {
+        opacity: 0;
+        transform: translateY(8px);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+
+    .card-box {
+      max-width: 440px;
+      margin: 8px auto;
+      padding: 24px;
+      border-radius: 12px;
+      background-color: var(--bg);
+      border: 1px solid var(--border);
+    }
+
+    .card-box h2 {
+      margin: 0 0 6px;
+      font-family: "Space Grotesk", sans-serif;
+      font-size: 20px;
+      font-weight: 500;
+    }
+
+    .card-box p {
+      margin: 0 0 18px;
+      font-size: 13px;
+      color: var(--ink-secondary);
+    }
+
+    .field {
+      margin-bottom: 14px;
+    }
+
+    .field label {
+      display: block;
+      margin-bottom: 5px;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--ink-secondary);
+    }
+
+    .field input {
+      width: 100%;
+      height: 38px;
+      padding: 0 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background-color: var(--surface);
+      color: var(--ink);
+      font: inherit;
+    }
+
+    .kdf-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 8px;
+      margin: 16px 0;
+    }
+
+    .kdf-step {
+      padding: 8px;
+      border-radius: 8px;
+      background-color: var(--surface);
+    }
+
+    .kdf-bar {
+      height: 5px;
+      border-radius: 999px;
+      background-color: var(--raised);
+      overflow: hidden;
+    }
+
+    .kdf-bar > span {
+      display: block;
+      height: 100%;
+      background-color: var(--brand);
+      transform-origin: left;
+      transform: scaleX(0);
+      transition: transform 280ms var(--ease);
+    }
+
+    .kdf-step.done .kdf-bar > span {
+      transform: scaleX(1);
+    }
+
+    .kdf-step p {
+      margin: 6px 0 0;
+      font-family: "IBM Plex Mono", monospace;
+      font-size: 11px;
+      color: var(--ink-secondary);
+    }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+
+    .toolbar input {
+      height: 36px;
+      min-width: 220px;
+      padding: 0 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background-color: var(--bg);
+      color: var(--ink);
+      font: inherit;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      text-align: left;
+    }
+
+    th {
+      padding: 10px 12px;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--ink-muted);
+      border-bottom: 1px solid var(--border);
+    }
+
+    td {
+      padding: 12px;
+      border-bottom: 1px solid var(--border);
+      font-size: 13px;
+    }
+
+    tr:last-child td {
+      border-bottom: 0;
+    }
+
+    .mono {
+      font-family: "IBM Plex Mono", monospace;
+      font-size: 12px;
+    }
+
+    .secret-chip {
+      display: inline-block;
+      padding: 4px 8px;
+      border-radius: 6px;
+      background-color: var(--raised);
+      font-family: "IBM Plex Mono", monospace;
+      font-size: 12px;
+    }
+
+    .ext-grid {
+      display: grid;
+      gap: 20px;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      align-items: start;
+    }
+
+    .ext-card {
+      padding: 20px;
+      border-radius: 12px;
+      background-color: var(--bg);
+      border: 1px solid var(--border);
+    }
+
+    .ext-suggestion {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      width: 100%;
+      padding: 10px 12px;
+      margin-top: 8px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background-color: var(--surface);
+      color: var(--ink);
+      cursor: pointer;
+      text-align: left;
+      font: inherit;
+      transition: background-color 150ms var(--ease);
+    }
+
+    .ext-suggestion:hover {
+      background-color: var(--raised);
+    }
+
+    @media (max-width: 820px) {
+      .tabs {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+
+      .ext-grid,
+      .kdf-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+  </style>
+</head>
+
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a href="/" class="brand">
+        <span class="brand-mark">VG</span>
+        <div>
+          <strong>VaultGuard</strong>
+          <span>Interactive HTML Workflow Snapshot</span>
+        </div>
+      </a>
+
+      <div class="actions">
+        <button id="themeBtn" type="button" class="btn">Toggle theme</button>
+        <a href="/" class="btn btn-primary">Open live app</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="intro">
+      <span class="pill">Working HTML Workflow Demonstration</span>
+      <h1>See how VaultGuard encrypts, unlocks, and autofills credentials</h1>
+      <p>
+        Walk through all four stages of the live architecture—account JWT login,
+        Argon2id + HKDF vault unlock, encrypted dashboard management, and Chrome
+        MV3 Shadow DOM autofill.
+      </p>
+    </section>
+
+    <section class="window" aria-label="Interactive workflow snapshot">
+      <div class="window-bar">
+        <div class="dots" aria-hidden="true">
+          <span class="dot"></span>
+          <span class="dot"></span>
+          <span class="dot"></span>
+        </div>
+        <div class="url-box" id="urlPreview">
+          https://vault-gaurd-credential-manager.vercel.app/login
+        </div>
+        <div class="actions">
+          <button id="autoRunBtn" type="button" class="btn">Play full workflow</button>
+        </div>
+      </div>
+
+      <div class="tabs" role="tablist">
+        <button type="button" class="tab active" data-step="0">
+          <small>Step 01</small>
+          <strong>Account Sign In</strong>
+        </button>
+        <button type="button" class="tab" data-step="1">
+          <small>Step 02</small>
+          <strong>HKDF Vault Unlock</strong>
+        </button>
+        <button type="button" class="tab" data-step="2">
+          <small>Step 03</small>
+          <strong>Vault Dashboard</strong>
+        </button>
+        <button type="button" class="tab" data-step="3">
+          <small>Step 04</small>
+          <strong>Chrome Autofill</strong>
+        </button>
+      </div>
+
+      <div class="stage">
+        <div class="stage-panel active" data-panel="0">
+          <div class="card-box">
+            <h2>Sign in to VaultGuard</h2>
+            <p>Account credentials verify via Argon2id and issue a tokenVersion-bound JWT.</p>
+            <div class="field">
+              <label for="demoEmail">Email address</label>
+              <input id="demoEmail" type="email" value="nikhil@studio.dev" />
+            </div>
+            <div class="field">
+              <label for="demoAccPass">Account password</label>
+              <input id="demoAccPass" type="password" value="••••••••••••" />
+            </div>
+            <button id="signInDemoBtn" type="button" class="btn btn-primary" style="width: 100%">
+              Sign in & issue JWT →
+            </button>
+          </div>
+        </div>
+
+        <div class="stage-panel" data-panel="1">
+          <div class="card-box" style="max-width: 560px">
+            <h2>Unlock encrypted vault</h2>
+            <p>
+              Derives independent verification and wrapping subkeys via HKDF-SHA-256
+              to unwrap your 32-byte AES-256-GCM vaultKey.
+            </p>
+            <div class="field">
+              <label for="demoMaster">Master password</label>
+              <input id="demoMaster" type="password" value="••••••••••••••" />
+            </div>
+            <div class="kdf-grid" id="kdfStages">
+              <div class="kdf-step">
+                <div class="kdf-bar"><span></span></div>
+                <p>1. Verify JWT</p>
+              </div>
+              <div class="kdf-step">
+                <div class="kdf-bar"><span></span></div>
+                <p>2. Argon2id</p>
+              </div>
+              <div class="kdf-step">
+                <div class="kdf-bar"><span></span></div>
+                <p>3. HKDF Split</p>
+              </div>
+              <div class="kdf-step">
+                <div class="kdf-bar"><span></span></div>
+                <p>4. Unwrap Key</p>
+              </div>
+            </div>
+            <button id="unlockDemoBtn" type="button" class="btn btn-primary" style="width: 100%">
+              Run key derivation & unlock →
+            </button>
+          </div>
+        </div>
+
+        <div class="stage-panel" data-panel="2">
+          <div class="toolbar">
+            <div>
+              <strong style="font-family: 'Space Grotesk', sans-serif; font-size: 16px">
+                Stored credentials
+              </strong>
+              <span id="dashCount" class="mono" style="margin-left: 8px; color: var(--ink-muted)">
+                3 entries
+              </span>
+            </div>
+            <div class="actions">
+              <input id="dashSearch" type="text" placeholder="Filter site or username" />
+              <button id="addSampleBtn" type="button" class="btn btn-primary">+ Add sample</button>
+            </div>
+          </div>
+
+          <div style="overflow-x: auto">
+            <table>
+              <thead>
+                <tr>
+                  <th>Site</th>
+                  <th>Username</th>
+                  <th>Password</th>
+                  <th>Category</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="dashBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="stage-panel" data-panel="3">
+          <div class="ext-grid">
+            <div class="ext-card">
+              <span class="pill">Active Browser Tab · github.com/login</span>
+              <h2 style="margin-top: 12px">Sign in to GitHub</h2>
+              <p>Shadow DOM popup fills React and SPA controlled inputs cleanly.</p>
+              <div class="field">
+                <label for="extUser">Username or email</label>
+                <input id="extUser" type="text" placeholder="Focus or click suggestion" />
+              </div>
+              <div class="field">
+                <label for="extPass">Password</label>
+                <input id="extPass" type="password" placeholder="••••••••••••" />
+              </div>
+              <p id="extStatus" class="mono" style="margin: 0; color: var(--brand)"></p>
+            </div>
+
+            <div class="ext-card">
+              <span class="pill">PassMongo Shadow DOM Suggestions</span>
+              <p style="margin-top: 10px">
+                Matched by blind domain index (<span class="mono">github.com</span>).
+                Click an account below to autofill the form:
+              </p>
+              <button type="button" class="ext-suggestion" data-fill-user="nikhil@studio.dev" data-fill-pass="k9#Vm2$qR8xP!n4L">
+                <div>
+                  <strong style="display: block">nikhil@studio.dev</strong>
+                  <span class="mono" style="color: var(--ink-muted)">github.com · Engineering</span>
+                </div>
+                <span class="mono" style="color: var(--brand)">Fill →</span>
+              </button>
+              <button type="button" class="ext-suggestion" data-fill-user="ops@vaultguard.app" data-fill-pass="R4!pL8$zK2mW@v9T">
+                <div>
+                  <strong style="display: block">ops@vaultguard.app</strong>
+                  <span class="mono" style="color: var(--ink-muted)">github.com · Deploy</span>
+                </div>
+                <span class="mono" style="color: var(--brand)">Fill →</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const urls = [
+      "https://vault-gaurd-credential-manager.vercel.app/login",
+      "https://vault-gaurd-credential-manager.vercel.app/unlock",
+      "https://vault-gaurd-credential-manager.vercel.app/vault",
+      "https://github.com/login (Extension Autofill)"
+    ];
+
+    const entries = [
+      { id: "1", site: "github.com", user: "nikhil@studio.dev", pass: "k9#Vm2$qR8xP!n4L", cat: "Engineering", revealed: false },
+      { id: "2", site: "vercel.com", user: "ops@vaultguard.app", pass: "T7@wE3^zB5mH&y2K", cat: "Cloud", revealed: false },
+      { id: "3", site: "cloud.mongodb.com", user: "db-admin@vaultguard.app", pass: "p4!Nx9*cQ6rW_j8D", cat: "Database", revealed: false }
+    ];
+
+    const tabs = document.querySelectorAll(".tab");
+    const panels = document.querySelectorAll(".stage-panel");
+    const urlPreview = document.getElementById("urlPreview");
+
+    function setStep(idx) {
+      tabs.forEach((t, i) => t.classList.toggle("active", i === idx));
+      panels.forEach((p, i) => p.classList.toggle("active", i === idx));
+      urlPreview.textContent = urls[idx];
+    }
+
+    tabs.forEach((tab) => {
+      tab.addEventListener("click", () => setStep(Number(tab.dataset.step)));
+    });
+
+    document.getElementById("themeBtn").addEventListener("click", () => {
+      const nextDark = !document.documentElement.classList.contains("dark");
+      document.documentElement.classList.toggle("dark", nextDark);
+      try {
+        localStorage.setItem("vaultguard_theme", nextDark ? "dark" : "light");
+      } catch {}
+    });
+
+    document.getElementById("signInDemoBtn").addEventListener("click", () => {
+      setStep(1);
+    });
+
+    function runKdfAnimation(onDone) {
+      const steps = document.querySelectorAll("#kdfStages .kdf-step");
+      steps.forEach((s) => s.classList.remove("done"));
+      steps.forEach((s, i) => {
+        setTimeout(() => s.classList.add("done"), (i + 1) * 220);
+      });
+      setTimeout(() => {
+        if (onDone) onDone();
+      }, 1150);
+    }
+
+    document.getElementById("unlockDemoBtn").addEventListener("click", () => {
+      runKdfAnimation(() => setStep(2));
+    });
+
+    document.getElementById("autoRunBtn").addEventListener("click", () => {
+      setStep(0);
+      setTimeout(() => {
+        setStep(1);
+        runKdfAnimation(() => {
+          setStep(2);
+          setTimeout(() => setStep(3), 1400);
+        });
+      }, 900);
+    });
+
+    const dashBody = document.getElementById("dashBody");
+    const dashSearch = document.getElementById("dashSearch");
+    const dashCount = document.getElementById("dashCount");
+
+    function renderTable() {
+      const q = dashSearch.value.trim().toLowerCase();
+      const filtered = entries.filter((e) =>
+        !q || e.site.toLowerCase().includes(q) || e.user.toLowerCase().includes(q) || e.cat.toLowerCase().includes(q)
+      );
+      dashCount.textContent = filtered.length + " entries";
+      dashBody.innerHTML = "";
+
+      filtered.forEach((item) => {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td><strong>${item.site}</strong></td>
+          <td class="mono">${item.user}</td>
+          <td><span class="secret-chip">${item.revealed ? item.pass : "••••••••••••"}</span></td>
+          <td>${item.cat}</td>
+          <td><button type="button" class="btn" data-toggle="${item.id}" style="height:28px;padding:0 10px;font-size:12px">${item.revealed ? "Hide" : "Reveal"}</button></td>
+        `;
+        tr.querySelector("button").addEventListener("click", () => {
+          item.revealed = !item.revealed;
+          renderTable();
+        });
+        dashBody.appendChild(tr);
+      });
+    }
+
+    dashSearch.addEventListener("input", renderTable);
+
+    document.getElementById("addSampleBtn").addEventListener("click", () => {
+      const id = String(entries.length + 1);
+      entries.unshift({
+        id,
+        site: "stripe.com",
+        user: "billing@vaultguard.app",
+        pass: "S9@mQ2#vN7xP!k4R",
+        cat: "Finance",
+        revealed: false
+      });
+      renderTable();
+    });
+
+    document.querySelectorAll(".ext-suggestion").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.getElementById("extUser").value = btn.dataset.fillUser;
+        document.getElementById("extPass").value = btn.dataset.fillPass;
+        document.getElementById("extStatus").textContent =
+          "Filled via Shadow DOM & /credentials/:id/secret";
+      });
+    });
+
+    renderTable();
+  </script>
+</body>
+
+</html>

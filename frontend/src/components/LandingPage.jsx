@@ -4,6 +4,7 @@ import {
   BookOpen,
   Check,
   Copy,
+  ExternalLink,
   Eye,
   EyeOff,
   FileCode2,
@@ -14,6 +15,7 @@ import {
   Play,
   Puzzle,
   RefreshCw,
+  Search,
   Server,
   Shield,
   ShieldCheck,
@@ -34,17 +36,44 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import { RevealSection } from "@/components/RevealSection";
 import { cn } from "@/lib/utils";
 import { estimateStrength, generateStrongPassword } from "@/utils/password";
 
-const PREVIEW_ENTRIES = [
+const SNAPSHOT_TABS = [
+  {
+    id: 0,
+    step: "Step 01",
+    label: "Account Sign In",
+    url: "https://vault-gaurd-credential-manager.vercel.app/login",
+  },
+  {
+    id: 1,
+    step: "Step 02",
+    label: "HKDF Vault Unlock",
+    url: "https://vault-gaurd-credential-manager.vercel.app/unlock",
+  },
+  {
+    id: 2,
+    step: "Step 03",
+    label: "Vault Dashboard",
+    url: "https://vault-gaurd-credential-manager.vercel.app/vault",
+  },
+  {
+    id: 3,
+    step: "Step 04",
+    label: "Chrome Autofill",
+    url: "https://github.com/login · PassMongo MV3",
+  },
+];
+
+const INITIAL_PREVIEW_ENTRIES = [
   {
     id: "preview-github",
     site: "github.com",
     username: "nikhil@studio.dev",
     secret: "k9#Vm2$qR8xP!n4L",
-    cipherTag: "iv:9f3a.. · gcm:e41c..",
     category: "Engineering",
   },
   {
@@ -52,7 +81,6 @@ const PREVIEW_ENTRIES = [
     site: "vercel.com",
     username: "ops@vaultguard.app",
     secret: "T7@wE3^zB5mH&y2K",
-    cipherTag: "iv:4b0e.. · gcm:77d2..",
     category: "Cloud",
   },
   {
@@ -60,16 +88,15 @@ const PREVIEW_ENTRIES = [
     site: "cloud.mongodb.com",
     username: "db-admin@vaultguard.app",
     secret: "p4!Nx9*cQ6rW_j8D",
-    cipherTag: "iv:21d9.. · gcm:a83f..",
     category: "Database",
   },
 ];
 
 const UNLOCK_STAGES = [
   { id: 0, label: "Verify JWT" },
-  { id: 1, label: "Argon2id + HKDF" },
-  { id: 2, label: "Unwrap vaultKey" },
-  { id: 3, label: "AES-256-GCM Ready" },
+  { id: 1, label: "Argon2id" },
+  { id: 2, label: "HKDF Split" },
+  { id: 3, label: "Unwrap Key" },
 ];
 
 const CAPABILITIES = [
@@ -212,14 +239,22 @@ const LandingPage = ({ app }) => {
     openDocs,
   } = app;
 
+  const [snapshotTab, setSnapshotTab] = useState(2);
+  const [unlockStage, setUnlockStage] = useState(3);
+  const [isAnimatingFlow, setIsAnimatingFlow] = useState(false);
+
+  const [previewEntries, setPreviewEntries] = useState(INITIAL_PREVIEW_ENTRIES);
+  const [previewSearch, setPreviewSearch] = useState("");
   const [revealedPreviewId, setRevealedPreviewId] = useState("preview-github");
   const [copiedId, setCopiedId] = useState("");
   const [samplePassword, setSamplePassword] = useState(
-    () => PREVIEW_ENTRIES[0].secret,
+    () => INITIAL_PREVIEW_ENTRIES[0].secret,
   );
-  const [demoLocked, setDemoLocked] = useState(false);
-  const [unlockStage, setUnlockStage] = useState(3);
-  const [isAnimatingUnlock, setIsAnimatingUnlock] = useState(false);
+
+  const [extUsername, setExtUsername] = useState("");
+  const [extPassword, setExtPassword] = useState("");
+  const [extStatus, setExtStatus] = useState("");
+
   const [activeWorkflowIdx, setActiveWorkflowIdx] = useState(0);
 
   const sampleStrength = useMemo(
@@ -227,7 +262,17 @@ const LandingPage = ({ app }) => {
     [samplePassword],
   );
 
-  // Subtle workflow step progression unless user is hovering/clicking manually
+  const filteredPreviewEntries = useMemo(() => {
+    const q = previewSearch.trim().toLowerCase();
+    if (!q) return previewEntries;
+    return previewEntries.filter(
+      (item) =>
+        item.site.toLowerCase().includes(q) ||
+        item.username.toLowerCase().includes(q) ||
+        item.category.toLowerCase().includes(q),
+    );
+  }, [previewEntries, previewSearch]);
+
   useEffect(() => {
     const prefersReduced = window.matchMedia?.(
       "(prefers-reduced-motion: reduce)",
@@ -243,22 +288,45 @@ const LandingPage = ({ app }) => {
     return () => window.clearInterval(timer);
   }, []);
 
-  const triggerUnlockAnimation = () => {
-    if (isAnimatingUnlock) {
-      return;
-    }
-
-    setDemoLocked(true);
+  const runUnlockSequence = (advanceToDashboard = true) => {
+    if (isAnimatingFlow) return;
+    setSnapshotTab(1);
     setUnlockStage(0);
-    setIsAnimatingUnlock(true);
+    setIsAnimatingFlow(true);
 
-    window.setTimeout(() => setUnlockStage(1), 260);
-    window.setTimeout(() => setUnlockStage(2), 540);
+    window.setTimeout(() => setUnlockStage(1), 240);
+    window.setTimeout(() => setUnlockStage(2), 500);
+    window.setTimeout(() => setUnlockStage(3), 780);
     window.setTimeout(() => {
-      setUnlockStage(3);
-      setDemoLocked(false);
-      setIsAnimatingUnlock(false);
-    }, 840);
+      setIsAnimatingFlow(false);
+      if (advanceToDashboard) {
+        setSnapshotTab(2);
+      }
+    }, 1250);
+  };
+
+  const playFullWorkflow = () => {
+    if (isAnimatingFlow) return;
+    setIsAnimatingFlow(true);
+    setSnapshotTab(0);
+
+    window.setTimeout(() => {
+      setSnapshotTab(1);
+      setUnlockStage(0);
+    }, 750);
+    window.setTimeout(() => setUnlockStage(1), 1000);
+    window.setTimeout(() => setUnlockStage(2), 1250);
+    window.setTimeout(() => setUnlockStage(3), 1500);
+    window.setTimeout(() => {
+      setSnapshotTab(2);
+    }, 2050);
+    window.setTimeout(() => {
+      setSnapshotTab(3);
+      setExtUsername("nikhil@studio.dev");
+      setExtPassword("k9#Vm2$qR8xP!n4L");
+      setExtStatus("Autofilled via Shadow DOM & /credentials/:id/secret");
+      setIsAnimatingFlow(false);
+    }, 3400);
   };
 
   const handleCopyPreview = (id) => {
@@ -268,29 +336,42 @@ const LandingPage = ({ app }) => {
     }, 1500);
   };
 
+  const addSampleEntry = () => {
+    const newId = `preview-${Date.now()}`;
+    const generated = generateStrongPassword(16);
+    setPreviewEntries((current) => [
+      {
+        id: newId,
+        site: "stripe.com",
+        username: "billing@vaultguard.app",
+        secret: generated,
+        category: "Finance",
+      },
+      ...current,
+    ]);
+    setRevealedPreviewId(newId);
+  };
+
   return (
     <div className="space-y-24 pb-12">
-      <RevealSection
-        id="top"
-        className="grid items-center gap-12 pt-4 lg:grid-cols-12 lg:gap-12"
-      >
-        <div className="space-y-7 lg:col-span-6">
+      <RevealSection id="top" className="space-y-12 pt-6">
+        <div className="mx-auto max-w-3xl space-y-6 text-center">
           <div className="inline-flex items-center gap-2 rounded-sm bg-secondary px-3.5 py-1.5 text-sm text-secondary-foreground">
             <Shield className="h-4 w-4 text-primary" strokeWidth={1.5} />
             <span>Multi-user encrypted vault · Web & Chrome MV3</span>
           </div>
 
-          <h1 className="font-display text-4xl font-medium leading-[1.06] tracking-[-0.025em] text-foreground sm:text-5xl lg:text-[58px]">
+          <h1 className="font-display text-4xl font-medium leading-[1.05] tracking-[-0.025em] text-foreground sm:text-5xl lg:text-[62px]">
             Keep every account credential encrypted and within reach
           </h1>
 
-          <p className="max-w-xl text-lg leading-relaxed text-muted-foreground sm:text-xl">
+          <p className="mx-auto max-w-2xl text-lg leading-relaxed text-muted-foreground sm:text-xl">
             VaultGuard pairs isolated user accounts with Argon2id key derivation,
             HKDF-SHA-256 key separation, and AES-256-GCM encryption in one calm
             credential ledger.
           </p>
 
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
             {isAuthenticated ? (
               <>
                 <Button size="lg" className="h-12 px-6 text-base" onClick={openVault}>
@@ -330,7 +411,7 @@ const LandingPage = ({ app }) => {
             )}
           </div>
 
-          <div className="grid grid-cols-3 gap-5 border-t border-border pt-6">
+          <div className="mx-auto grid max-w-xl grid-cols-3 gap-4 border-t border-border pt-6 text-center">
             <div>
               <p className="font-mono text-xs text-muted-foreground">KDF & split</p>
               <p className="mt-1 font-display text-base font-medium text-foreground">
@@ -352,199 +433,385 @@ const LandingPage = ({ app }) => {
           </div>
         </div>
 
-        <div className="lg:col-span-6">
-          <Card className="overflow-hidden shadow-[var(--shadow-md)]">
-            <CardHeader className="bg-secondary/55 px-5 py-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  {demoLocked ? (
-                    <Lock className="h-4 w-4 text-muted-foreground" strokeWidth={1.5} />
-                  ) : (
-                    <ShieldCheck className="h-4 w-4 text-primary" strokeWidth={1.5} />
+        <Card className="overflow-hidden shadow-[var(--shadow-md)]">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-secondary/60 px-4 py-3 sm:px-5">
+            <div className="flex items-center gap-3">
+              <div className="flex items-center gap-1.5" aria-hidden="true">
+                <span className="h-2.5 w-2.5 rounded-full bg-muted-foreground/40" />
+                <span className="h-2.5 w-2.5 rounded-full bg-muted-foreground/40" />
+                <span className="h-2.5 w-2.5 rounded-full bg-muted-foreground/40" />
+              </div>
+              <span className="rounded-sm bg-card px-2.5 py-1 font-mono text-xs text-muted-foreground">
+                {SNAPSHOT_TABS[snapshotTab].url}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                onClick={playFullWorkflow}
+                disabled={isAnimatingFlow}
+                className="h-8 gap-1.5 text-xs"
+              >
+                <Play className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} />
+                {isAnimatingFlow ? "Running workflow..." : "Play workflow"}
+              </Button>
+              <Button asChild size="sm" variant="outline" className="h-8 text-xs">
+                <a
+                  href="/workflow-snapshot.html"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Open HTML page
+                  <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.5} />
+                </a>
+              </Button>
+            </div>
+          </div>
+
+          <div
+            role="tablist"
+            aria-label="Project workflow snapshot stages"
+            className="grid grid-cols-2 gap-2 border-b border-border bg-background/70 p-3 sm:grid-cols-4 sm:px-5"
+          >
+            {SNAPSHOT_TABS.map((tab) => {
+              const active = snapshotTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setSnapshotTab(tab.id)}
+                  className={cn(
+                    "rounded-md px-3 py-2 text-left transition-[background-color,color,transform] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]",
+                    active
+                      ? "bg-card text-foreground shadow-[var(--shadow-sm)]"
+                      : "text-muted-foreground hover:bg-card/60 hover:text-foreground",
                   )}
-                  <CardTitle className="text-base font-medium">
-                    Live vault unlock & ledger demo
-                  </CardTitle>
+                >
+                  <span className="block font-mono text-[11px] text-primary">
+                    {tab.step}
+                  </span>
+                  <span className="block font-display text-sm font-medium">
+                    {tab.label}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="p-5 sm:p-7">
+            {snapshotTab === 0 && (
+              <div className="mx-auto max-w-md space-y-4 rounded-lg bg-background p-6 view-enter">
+                <div className="space-y-1">
+                  <Badge variant="outline">Layer 1 · Account Auth</Badge>
+                  <h2 className="font-display text-xl font-medium text-foreground">
+                    Sign in to VaultGuard
+                  </h2>
+                  <p className="text-sm text-muted-foreground">
+                    Verifies Argon2id account credentials and issues a
+                    tokenVersion-bound JWT.
+                  </p>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="space-y-3">
+                  <div className="space-y-1">
+                    <span className="text-xs font-medium text-secondary-foreground">
+                      Email address
+                    </span>
+                    <Input readOnly value="nikhil@studio.dev" className="font-mono text-xs" />
+                  </div>
+                  <div className="space-y-1">
+                    <span className="text-xs font-medium text-secondary-foreground">
+                      Account password
+                    </span>
+                    <Input readOnly type="password" value="••••••••••••" />
+                  </div>
                   <Button
                     type="button"
-                    variant="secondary"
-                    size="sm"
-                    className="h-8 gap-1.5 text-xs"
-                    onClick={
-                      demoLocked
-                        ? triggerUnlockAnimation
-                        : () => {
-                            setDemoLocked(true);
-                            setUnlockStage(0);
-                          }
-                    }
-                    disabled={isAnimatingUnlock}
+                    className="w-full"
+                    onClick={() => runUnlockSequence(false)}
                   >
-                    {demoLocked ? (
-                      <>
-                        <Play className="h-3.5 w-3.5 text-primary" strokeWidth={1.75} />
-                        {isAnimatingUnlock ? "Unlocking..." : "Animate unlock"}
-                      </>
-                    ) : (
-                      <>
-                        <Lock className="h-3.5 w-3.5" strokeWidth={1.5} />
-                        Lock preview
-                      </>
-                    )}
+                    Simulate sign in &amp; open vault unlock
+                    <ArrowRight className="h-4 w-4" strokeWidth={1.5} />
                   </Button>
-                  <Badge variant={demoLocked ? "secondary" : "success"}>
-                    {demoLocked ? "Encrypted" : "Unlocked"}
-                  </Badge>
                 </div>
               </div>
+            )}
 
-              <div className="mt-3 grid grid-cols-4 gap-2">
-                {UNLOCK_STAGES.map((stage) => {
-                  const active = !demoLocked || unlockStage >= stage.id;
-                  const current = isAnimatingUnlock && unlockStage === stage.id;
-                  return (
-                    <div
-                      key={stage.id}
-                      className={cn(
-                        "rounded-sm px-1.5 py-1 transition-[opacity,transform,color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]",
-                        active ? "text-foreground opacity-100" : "text-muted-foreground opacity-65",
-                        current && "scale-[1.03]",
-                      )}
-                    >
-                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-card">
-                        <div
-                          className={cn(
-                            "h-full origin-left bg-primary transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]",
-                            active ? "scale-x-100" : "scale-x-0",
-                          )}
-                        />
-                      </div>
-                      <p className="mt-1.5 truncate font-mono text-[11px]">
-                        {stage.label}
-                      </p>
-                    </div>
-                  );
-                })}
-              </div>
-            </CardHeader>
+            {snapshotTab === 1 && (
+              <div className="mx-auto max-w-xl space-y-5 rounded-lg bg-background p-6 view-enter">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <Badge variant="secondary">
+                      <Lock className="h-3 w-3" strokeWidth={1.5} />
+                      Layer 2 · HKDF Key Derivation
+                    </Badge>
+                    <h2 className="mt-2 font-display text-xl font-medium text-foreground">
+                      Unlock encrypted vault
+                    </h2>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => runUnlockSequence(true)}
+                    disabled={isAnimatingFlow}
+                  >
+                    <Play className="h-3.5 w-3.5" strokeWidth={1.5} />
+                    {isAnimatingFlow ? "Deriving keys..." : "Unlock sample vault"}
+                  </Button>
+                </div>
 
-            <CardContent className="space-y-4 p-5">
-              <div className="divide-y divide-border/70 overflow-hidden rounded-md bg-background">
-                {PREVIEW_ENTRIES.map((entry, idx) => {
-                  const isRevealed = !demoLocked && revealedPreviewId === entry.id;
-                  const isCopied = copiedId === entry.id;
+                <p className="text-sm text-muted-foreground">
+                  Argon2id derives one root secret, then HKDF-SHA-256 splits an
+                  authentication verifier from the AES-256-GCM key-encryption key.
+                </p>
 
-                  return (
-                    <div
-                      key={entry.id}
-                      style={{ transitionDelay: `${idx * 45}ms` }}
-                      className="flex flex-col justify-between gap-3 p-3.5 transition-[background-color,opacity] duration-200 hover:bg-secondary/35 sm:flex-row sm:items-center"
-                    >
-                      <div className="min-w-0 space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-base font-medium text-foreground">
-                            {entry.site}
-                          </span>
-                          <span className="rounded-sm bg-secondary px-2 py-0.5 font-mono text-xs text-secondary-foreground">
-                            {entry.category}
-                          </span>
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  {UNLOCK_STAGES.map((stage) => {
+                    const active = unlockStage >= stage.id;
+                    return (
+                      <div key={stage.id} className="rounded-md bg-card p-3">
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-secondary">
+                          <div
+                            className={cn(
+                              "h-full origin-left bg-primary transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]",
+                              active ? "scale-x-100" : "scale-x-0",
+                            )}
+                          />
                         </div>
-                        <p className="truncate font-mono text-xs text-muted-foreground">
-                          {demoLocked ? entry.cipherTag : entry.username}
+                        <p className="mt-2 font-mono text-xs text-foreground">
+                          {stage.label}
                         </p>
                       </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
-                      <div className="flex items-center gap-1.5">
-                        <code
-                          className={cn(
-                            "rounded-sm bg-card px-2.5 py-1 font-mono text-xs transition-[opacity,transform] duration-300",
-                            demoLocked
-                              ? "text-muted-foreground opacity-75"
-                              : "text-foreground opacity-100",
-                          )}
-                        >
-                          {demoLocked
-                            ? "aes-256-gcm"
-                            : isRevealed
-                              ? entry.secret
-                              : "••••••••••••"}
-                        </code>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          className="h-8 w-8 text-muted-foreground hover:text-foreground"
-                          disabled={demoLocked}
-                          aria-label={isRevealed ? "Hide sample secret" : "Reveal sample secret"}
-                          onClick={() =>
-                            setRevealedPreviewId(isRevealed ? "" : entry.id)
-                          }
-                        >
-                          {isRevealed ? (
-                            <EyeOff className="h-4 w-4" strokeWidth={1.5} />
-                          ) : (
-                            <Eye className="h-4 w-4" strokeWidth={1.5} />
-                          )}
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          className="h-8 w-8 text-muted-foreground hover:text-foreground"
-                          disabled={demoLocked}
-                          aria-label="Copy sample state"
-                          onClick={() => handleCopyPreview(entry.id)}
-                        >
-                          {isCopied ? (
-                            <Check className="h-4 w-4 text-primary" strokeWidth={1.75} />
-                          ) : (
-                            <Copy className="h-4 w-4" strokeWidth={1.5} />
-                          )}
-                        </Button>
-                      </div>
+            {snapshotTab === 2 && (
+              <div className="space-y-5 view-enter">
+                <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+                  <div className="flex items-center gap-2">
+                    <Badge variant="success">
+                      <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      Unlocked Dashboard Snapshot
+                    </Badge>
+                    <span className="font-mono text-xs text-muted-foreground tabular-nums">
+                      {filteredPreviewEntries.length} entries
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="relative w-56">
+                      <Search
+                        className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
+                        strokeWidth={1.5}
+                      />
+                      <Input
+                        type="text"
+                        placeholder="Filter site or email"
+                        value={previewSearch}
+                        onChange={(e) => setPreviewSearch(e.target.value)}
+                        className="h-9 pl-8 text-xs"
+                      />
                     </div>
-                  );
-                })}
+                    <Button type="button" size="sm" onClick={addSampleEntry}>
+                      Add sample entry
+                    </Button>
+                  </div>
+                </div>
+
+                <div className="divide-y divide-border/70 overflow-hidden rounded-md bg-background">
+                  {filteredPreviewEntries.map((entry) => {
+                    const isRevealed = revealedPreviewId === entry.id;
+                    const isCopied = copiedId === entry.id;
+
+                    return (
+                      <div
+                        key={entry.id}
+                        className="flex flex-col justify-between gap-3 px-4 py-3 transition-colors hover:bg-secondary/35 sm:flex-row sm:items-center"
+                      >
+                        <div className="flex min-w-0 items-center gap-3">
+                          <span
+                            aria-hidden="true"
+                            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-secondary font-display text-xs font-semibold text-secondary-foreground"
+                          >
+                            {entry.site.charAt(0).toUpperCase()}
+                          </span>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className="font-medium text-foreground">
+                                {entry.site}
+                              </span>
+                              <Badge variant="secondary" className="text-[11px]">
+                                {entry.category}
+                              </Badge>
+                            </div>
+                            <p className="truncate font-mono text-xs text-muted-foreground">
+                              {entry.username}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5">
+                          <code className="rounded-sm bg-card px-2.5 py-1 font-mono text-xs text-foreground">
+                            {isRevealed ? entry.secret : "••••••••••••"}
+                          </code>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="h-8 w-8 text-muted-foreground hover:text-foreground"
+                            aria-label={isRevealed ? "Hide sample secret" : "Reveal sample secret"}
+                            onClick={() =>
+                              setRevealedPreviewId(isRevealed ? "" : entry.id)
+                            }
+                          >
+                            {isRevealed ? (
+                              <EyeOff className="h-4 w-4" strokeWidth={1.5} />
+                            ) : (
+                              <Eye className="h-4 w-4" strokeWidth={1.5} />
+                            )}
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="h-8 w-8 text-muted-foreground hover:text-foreground"
+                            aria-label="Copy sample state"
+                            onClick={() => handleCopyPreview(entry.id)}
+                          >
+                            {isCopied ? (
+                              <Check className="h-4 w-4 text-primary" strokeWidth={1.75} />
+                            ) : (
+                              <Copy className="h-4 w-4" strokeWidth={1.5} />
+                            )}
+                          </Button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="flex flex-col gap-3 rounded-md bg-secondary/45 p-4 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="min-w-0 flex-1 space-y-2">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-medium text-secondary-foreground">
+                        CSPRNG Generator (crypto.getRandomValues)
+                      </span>
+                      <span className="font-mono font-medium text-primary">
+                        {sampleStrength.label}
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-card">
+                      <div
+                        className="h-full origin-left bg-primary transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                        style={{ transform: `scaleX(${sampleStrength.percent / 100})` }}
+                      />
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <code className="rounded-md bg-card px-3 py-1.5 font-mono text-xs text-foreground">
+                      {samplePassword}
+                    </code>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => setSamplePassword(generateStrongPassword(16))}
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.5} />
+                      Regenerate
+                    </Button>
+                  </div>
+                </div>
               </div>
+            )}
 
-              <div className="space-y-3 rounded-md bg-secondary/45 p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-sm font-medium text-secondary-foreground">
-                    Live generator (crypto.getRandomValues)
-                  </span>
-                  <span className="font-mono text-xs font-medium text-primary">
-                    {sampleStrength.label}
-                  </span>
+            {snapshotTab === 3 && (
+              <div className="grid gap-6 md:grid-cols-2 view-enter">
+                <div className="space-y-4 rounded-lg bg-background p-5">
+                  <Badge variant="outline">Active Tab · github.com/login</Badge>
+                  <h2 className="font-display text-lg font-medium text-foreground">
+                    Site Login Form
+                  </h2>
+                  <div className="space-y-3">
+                    <div className="space-y-1">
+                      <span className="text-xs font-medium text-secondary-foreground">
+                        Username or email
+                      </span>
+                      <Input
+                        value={extUsername}
+                        onChange={(e) => setExtUsername(e.target.value)}
+                        placeholder="Click a suggestion on the right"
+                        className="font-mono text-xs"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <span className="text-xs font-medium text-secondary-foreground">
+                        Password
+                      </span>
+                      <Input
+                        type="password"
+                        value={extPassword}
+                        onChange={(e) => setExtPassword(e.target.value)}
+                        placeholder="••••••••••••"
+                      />
+                    </div>
+                  </div>
+                  {extStatus && (
+                    <p className="font-mono text-xs text-primary">{extStatus}</p>
+                  )}
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
-                  <code className="min-w-0 flex-1 truncate rounded-md bg-card px-3 py-2 font-mono text-sm text-foreground">
-                    {samplePassword}
-                  </code>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => setSamplePassword(generateStrongPassword(16))}
-                  >
-                    <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.5} />
-                    Regenerate
-                  </Button>
-                </div>
-
-                <div className="h-2 w-full overflow-hidden rounded-full bg-card">
-                  <div
-                    className="h-full origin-left bg-primary transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
-                    style={{ transform: `scaleX(${sampleStrength.percent / 100})` }}
-                  />
+                <div className="space-y-3 rounded-lg bg-secondary/45 p-5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-display text-sm font-medium text-foreground">
+                      PassMongo Shadow DOM Popup
+                    </span>
+                    <Badge variant="success">Domain matched</Badge>
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    Click an entry below to test prototype-setter autofill:
+                  </p>
+                  <div className="space-y-2">
+                    {INITIAL_PREVIEW_ENTRIES.slice(0, 2).map((item) => (
+                      <button
+                        key={item.username}
+                        type="button"
+                        onClick={() => {
+                          setExtUsername(item.username);
+                          setExtPassword(item.secret);
+                          setExtStatus(
+                            "Filled via Shadow DOM & /credentials/:id/secret",
+                          );
+                        }}
+                        className="flex w-full items-center justify-between rounded-md bg-card px-4 py-3 text-left transition-colors hover:bg-secondary"
+                      >
+                        <div>
+                          <span className="block text-sm font-medium text-foreground">
+                            {item.username}
+                          </span>
+                          <span className="block font-mono text-xs text-muted-foreground">
+                            {item.site} · {item.category}
+                          </span>
+                        </div>
+                        <span className="font-mono text-xs text-primary">
+                          Fill →
+                        </span>
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
-            </CardContent>
-          </Card>
-        </div>
+            )}
+          </div>
+        </Card>
       </RevealSection>
 
       <RevealSection id="features" className="space-y-10">
@@ -570,7 +837,7 @@ const LandingPage = ({ app }) => {
               >
                 <Card className="h-full transition-[border-color,transform] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-0.5 hover:border-foreground/20">
                   <CardHeader className="pb-3">
-                    <div className="mb-2 inline-flex h-10 w-10 items-center justify-center rounded-md border border-border bg-secondary/60 text-primary">
+                    <div className="mb-2 inline-flex h-10 w-10 items-center justify-center rounded-md bg-secondary/60 text-primary">
                       <Icon className="h-5 w-5" strokeWidth={1.5} />
                     </div>
                     <CardTitle className="text-lg">{item.title}</CardTitle>
@@ -778,7 +1045,7 @@ const LandingPage = ({ app }) => {
         <Card>
           <div className="grid items-center gap-8 p-7 sm:p-9 lg:grid-cols-12">
             <div className="space-y-4 lg:col-span-7">
-              <div className="inline-flex items-center gap-2 rounded-sm border border-border bg-secondary/70 px-3 py-1 text-sm text-secondary-foreground">
+              <div className="inline-flex items-center gap-2 rounded-sm bg-secondary px-3 py-1 text-sm text-secondary-foreground">
                 <Puzzle className="h-4 w-4 text-primary" strokeWidth={1.5} />
                 <span>Chrome Manifest v3 companion</span>
               </div>
@@ -809,14 +1076,14 @@ const LandingPage = ({ app }) => {
               <ol className="mt-3 space-y-2.5 pl-4 text-sm leading-relaxed text-muted-foreground">
                 <li>
                   Open{" "}
-                  <code className="rounded-sm bg-secondary px-1.5 py-0.5 font-mono text-foreground">
+                  <code className="rounded-sm bg-card px-1.5 py-0.5 font-mono text-foreground">
                     chrome://extensions
                   </code>
                 </li>
                 <li>Enable Developer mode in the top-right corner</li>
                 <li>
                   Click Load unpacked and select the{" "}
-                  <code className="rounded-sm bg-secondary px-1.5 py-0.5 font-mono text-foreground">
+                  <code className="rounded-sm bg-card px-1.5 py-0.5 font-mono text-foreground">
                     extension/
                   </code>{" "}
                   directory
@@ -923,7 +1190,7 @@ const LandingPage = ({ app }) => {
         </div>
       </RevealSection>
 
-      <RevealSection className="rounded-lg border border-border bg-secondary/50 p-7 sm:p-10">
+      <RevealSection className="rounded-lg bg-secondary/50 p-7 sm:p-10">
         <div className="flex flex-col justify-between gap-6 md:flex-row md:items-center">
           <div className="space-y-2">
             <h2 className="font-display text-2xl font-medium text-foreground sm:text-3xl">
